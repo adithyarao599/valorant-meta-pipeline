@@ -140,6 +140,27 @@ and analysis queries with window functions, `FILTER`, `LATERAL` and self-joins.
 - **Lesson:** Power BI adds the schema to table names on import. Rename tables right after loading,
   *before* writing measures, because renaming later can break visuals.
 
+### 🐞 I9. Page 1 showed only 11 maps (2025 only)
+- **What happened:** Breeze and Summit were missing, and Bind showed ~52% instead of 51.3%.
+- **How it was spotted:** Breeze and Summit were only played in 2026, and 52.0% is Bind's 2025 value. Comparing with the SQL result exposed it.
+- **Cause:** the season slicer had 2025 selected.
+- **Fix:** unselected the tile. **In Power BI, nothing selected in a slicer = everything included.**
+- **Lesson:** always check dashboard numbers against your SQL answers. If they differ, look for a hidden filter.
+
+### 🐞 I10. Axis showed 0.0–0.5 and all bars looked the same length
+- **Fix 1:** formatted the measure as % (Measure tools → %, 1 decimal).
+- **Fix 2:** zoomed the X-axis to 45%–55%, so differences of 1–2 points are visible.
+- **Lesson:** a zoomed axis is fine, but say so when presenting. Hiding it would mislead.
+
+### 🐞 I11. Red/blue bar colors via "Rules" didn't work
+- **Fix:** a color measure instead: `Attack Bar Color = IF([Attack Win %] >= 0.5, "#E8553E", "#3B7DDD")`,
+  then Bars → Colors → fx → Format style **Field value** → `Attack Bar Color`.
+- **Why this way is better:** the rule lives in one visible formula, and it can be reused on other visuals.
+- **Note:** fx is greyed out when the chart has a Legend field.
+
+### ✅ Milestone: dashboard page 1 (Attack vs Defense) done
+- 13 maps, Bind 51.3% (most attack-sided) → Haven/Ascent/Sunset 49.3%. Matches SQL Q1 exactly.
+
 ---
 
 ## 🔍 Data-quality problems found (and how each was handled)

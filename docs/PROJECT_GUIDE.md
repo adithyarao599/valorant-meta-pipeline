@@ -371,4 +371,24 @@ DIVIDE(
 - `ALL(team_agents[agent])` = ignore the agent filter, so the bottom of the fraction is *all* team-maps.
   It still respects other filters, like a season slicer. Divide by 5 because each team-map has 5 agent rows.
 
+```DAX
+Attack Bar Color = IF( [Attack Win %] >= 0.5, "#E8553E", "#3B7DDD" )
+```
+- Returns a color code: red-orange for attack-sided maps, blue for defense-sided ones. Used via Bars → Colors → fx → Field value.
+
+```DAX
+Maps = COUNTROWS(map_first_kills)
+```
+
 Format all % measures as Percentage (Measure tools → Format → %), 1 decimal.
+
+### Page 2 details (First Kills)
+| Visual | Fields | Shows |
+|---|---|---|
+| Card | `More FK Win %` | the headline: 73.3% |
+| Donut | Legend `outcome`, Values `Maps` | how many maps were won / lost / tied by the first-kill leader |
+| Column chart | X `first_kill_lead` (categorical, filtered 1–10), Y `More FK Win %` | win % grows with the size of the lead: +1 = 54.5%, +5 = 82.4%, +9 = 94.6% |
+| Slicer | `map_first_kills[season]` | switch seasons |
+
+Why filter the lead to 1–10: above 10, very few maps exist (32 maps at +11, fewer after), so those percentages jump around.
+Small samples give unreliable percentages, a key analyst habit to mention.
