@@ -95,6 +95,53 @@ and analysis queries with window functions, `FILTER`, `LATERAL` and self-joins.
 
 ---
 
+## Saturday, 5 Dec 2026 (evening): tools and GitHub
+
+### 🐞 I3. "Which tool do I run the SQL in? VS Code or SQL Server Management Studio?"
+- **Answer:** neither. **pgAdmin** for normal SQL, **psql** for the `\copy` load file.
+- **Why not SSMS:** it only works with Microsoft SQL Server, a different database product. It can't connect to PostgreSQL.
+- **Why not VS Code (for SQL):** it can run SQL with an extension, but that's extra setup. VS Code is used for Git instead.
+- **Lesson:** every database has its own client tools. Learn which tool goes with which database.
+
+### 🐞 I4. `fatal: not a git repository`
+- **What happened:** ran `git remote add` in `C:\Users\user` (the home folder), not in the project folder, and before `git init`.
+- **How it was spotted:** the terminal prompt showed `PS C:\Users\user>`.
+- **Fix:** `cd "D:\Data_Project\Valorant"`, then `git init` and the rest of the steps.
+- **Lesson:** always check the folder in the prompt before running Git. In VS Code, open the project folder first,
+  so the terminal starts inside it.
+
+### 🔎 Note: `LF will be replaced by CRLF` warnings
+- Not an error. Windows ends lines with CRLF and Linux/Mac with LF; Git converts automatically.
+
+### 🐞 I5. `Password authentication is not supported for Git operations`
+- **What happened:** the push used a password. GitHub stopped accepting account passwords for Git in 2021.
+- **Fix:** removed the old GitHub entry in Windows Credential Manager, ran `git config --global credential.helper manager`,
+  pushed again, and signed in through the browser pop-up. (Backup option: a personal access token pasted as the password.)
+- **Lesson:** Git logins today go through the browser or a token, never your GitHub password.
+
+### 🐞 I6. `remote: Repository not found`
+- **What happened:** the sign-in worked, but the repo `valorant-meta-pipeline` hadn't been created on GitHub yet
+  (or the name didn't match exactly).
+- **Fix:** created the repo on GitHub with the exact name and **no** README/.gitignore/license ticked, then pushed again.
+- **Lesson:** `git push` uploads to a repo that must already exist. Names must match exactly. `git remote -v` shows the address Git uses.
+
+### 🐞 I7. Commit landed on `master`, not `main`
+- **What happened:** all commands were pasted together, so `git branch -M main` ran *after* the first commit.
+- **Effect:** none. The branch was renamed to `main` before the push.
+- **Lesson:** run Git commands one at a time while learning, and read each output.
+
+### ✅ Milestone: project is on GitHub
+- github.com/adithyarao599/valorant-meta-pipeline. First commit: 9 files (SQL, docs, README, .gitignore). No data files uploaded.
+
+### 🐞 I8. Power BI table names: `clean_maps`, not `maps`
+- **What happened:** the guide's DAX used `maps[...]`, but Power BI named the imported table after the schema + table (`clean_maps`).
+- **Fix:** renamed the 4 tables in Power BI to `maps`, `player_stats`, `team_agents` and `map_first_kills`
+  (Data pane → double-click the table name). Shorter names = shorter, more readable DAX.
+- **Lesson:** Power BI adds the schema to table names on import. Rename tables right after loading,
+  *before* writing measures, because renaming later can break visuals.
+
+---
+
 ## 🔍 Data-quality problems found (and how each was handled)
 
 Each one was found by *looking at the data* (`DISTINCT`, `COUNT`, comparing totals) before trusting it.

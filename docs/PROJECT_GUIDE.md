@@ -309,3 +309,66 @@ It can't connect to PostgreSQL. (Like Excel can't open a Photoshop file: both ar
 
 **Every time after that:** `git add .` → `git commit -m "what changed"` → `git push`.
 Small commits with clear messages show recruiters how the project grew.
+
+---
+
+## 13. Power BI dashboard
+
+### Why do Q2's logic in SQL (file 6) and not in Power BI?
+Q2 needs the same table joined twice plus an if/else label. That's easy in SQL and awkward in DAX.
+**Rule of thumb: heavy logic in SQL, display in Power BI.** It also means the SQL and the dashboard can never disagree.
+
+### Connecting
+1. Power BI Desktop → **Get Data** → **PostgreSQL database**.
+2. Server: `localhost` · Database: `Valorant` · Data Connectivity mode: **Import**.
+   - **Import** copies the data into the Power BI file: fast and works offline. Our data is small (≈60k rows), so Import is right.
+   - **DirectQuery** asks the database every time you click. That's for huge or constantly changing data. Not needed here.
+3. Login: choose **Database** (not Windows) → user `postgres` + your password.
+4. In the Navigator, tick: `clean.maps`, `clean.player_stats`, `clean.team_agents`, `clean.map_first_kills` → **Load**.
+
+### Why no relationships between the tables (yet)?
+Each report page answers one question from **one** table, so the tables don't need to filter each other.
+Relationships (a star schema) come in phase 1b. That's when a single "season" or "team" slicer should filter every visual.
+
+### Page plan
+| Page | Question | Table | Main visual |
+|---|---|---|---|
+| 1 Attack vs Defense | Q1 | maps | bar chart: Attack Win % by map, with a 50% line |
+| 2 First Kills | Q2 | map_first_kills | donut of outcomes + "73.3%" card + win % by first-kill lead |
+| 3 Agent Meta | Q3 | team_agents | scatter: pick rate vs win rate per agent |
+
+### DAX measures (and what each piece means)
+```DAX
+Attack Win % =
+DIVIDE(
+    SUM(maps[team_a_attack]) + SUM(maps[team_b_attack]),
+    SUM(maps[team_a_attack]) + SUM(maps[team_b_attack]) + SUM(maps[team_a_defense]) + SUM(maps[team_b_defense])
+)
+```
+- `DIVIDE(a, b)` is like a / b but returns blank instead of an error when b = 0. Always prefer it.
+- The map with no side data has all zeros, so it adds nothing to either sum. No filter needed.
+
+```DAX
+More FK Win % =
+DIVIDE(
+    CALCULATE(COUNTROWS(map_first_kills), map_first_kills[outcome] = "More first kills WON"),
+    CALCULATE(COUNTROWS(map_first_kills), map_first_kills[outcome] <> "Tie on first kills")
+)
+```
+- `CALCULATE(expression, filter)` = "work out this expression, but only for rows matching the filter".
+
+```DAX
+Agent Win % = AVERAGE(team_agents[won])
+
+Times Picked = COUNTROWS(team_agents)
+
+Pick Rate % =
+DIVIDE(
+    COUNTROWS(team_agents),
+    CALCULATE(COUNTROWS(team_agents), ALL(team_agents[agent])) / 5
+)
+```
+- `ALL(team_agents[agent])` = ignore the agent filter, so the bottom of the fraction is *all* team-maps.
+  It still respects other filters, like a season slicer. Divide by 5 because each team-map has 5 agent rows.
+
+Format all % measures as Percentage (Measure tools → Format → %), 1 decimal.
