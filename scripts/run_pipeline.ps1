@@ -24,7 +24,7 @@ for ($i = 0; $i -lt 30; $i++) {
 }
 if ($LASTEXITCODE -ne 0) { throw "Postgres did not become ready" }
 
-$files = @("1_create_tables.sql", "2_load_data_docker.sql", "3_check_data.sql", "4_clean_data.sql", "6_tables_for_powerbi.sql")
+$files = @("1_create_tables.sql", "2_load_data_docker.sql", "3_check_data.sql", "4_clean_data.sql", "6_tables_for_powerbi.sql", "7_star_schema.sql")
 foreach ($f in $files) {
     Write-Host "`n=== Running $f ===" -ForegroundColor Cyan
     if ($PythonLoader -and $f -eq "2_load_data_docker.sql") {

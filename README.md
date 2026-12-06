@@ -27,6 +27,9 @@ Kaggle CSVs ──▶ PostgreSQL: raw (as-is) ──▶ clean (7 data fixes) ─
 | `sql/3_check_data.sql` | row-count checks and first look at the data |
 | `sql/4_clean_data.sql` | fixes 7 data-quality problems and builds the clean tables |
 | `sql/5_answer_questions.sql` | warm-up queries and the 3 project questions |
+| `sql/6_tables_for_powerbi.sql` | builds the first-kill table used by the dashboard |
+| `sql/7_star_schema.sql` | star schema: 5 dimension tables + 2 fact tables (schema `star`) |
+| `sql/8_window_queries.sql` | 5 window-function queries (RANK, LAG, running share, top-N per group, NTILE) |
 
 ## Data quality highlights
 - A team (NRG) was mislabeled as "Mega Minors" across every source file. Fixed in the clean layer.
@@ -52,7 +55,7 @@ Optional: load the data with Python instead of `\copy`: `pip install -r requirem
 - [x] Power BI dashboard (v1; redesign in progress)
 - [x] Docker for the database
 - [x] Python loader
-- [ ] Phase 1b: star schema and window functions
+- [x] Phase 1b: star schema and window functions
 - [ ] Phase 2: Python + API ingestion
 - [ ] Phase 3: AWS S3 data lake
 - [ ] Phase 4: Snowflake + dbt

@@ -279,6 +279,60 @@ The "most defense-sided" card was skipped on purpose: Haven, Ascent and Sunset t
 | `Missing setting POSTGRES_USER` | There's no `.env` in the project folder. `Copy-Item .env.example .env`. |
 | `relation "raw.map_scores" does not exist` | Run `1_create_tables.sql` first (the pipeline script does it). |
 
+## Sunday, 6 Dec 2026 (afternoon): star schema and window functions
+
+### 🧭 D8. Star schema design: two facts, five dimensions, grain decided first
+- **Facts:** `fact_map_result` (one row per team per map, 2 rows per map, 5,720) and `fact_agent_pick` (one row per agent pick, 28,520).
+- **Dimensions:** tournament (holds the season), match, map, team, agent. No player table yet; no separate season table.
+- **Why the grain is "team per map" and not "map":** the question "attack win %" and "which team won" both read naturally from the team's view,
+  and a map's two rows can be put back together with `map_played_id`.
+- **Why `fact_agent_pick` carries dimension keys, not a link to `fact_map_result`:** standard star design: facts talk to dimensions, not to each other.
+- **Why a new schema called `star`, not `marts`:** `marts` was the version 1 name that file 1 still drops. A different name avoids confusion.
+
+### 🔧 C10. Added `sql/7_star_schema.sql` and `sql/8_window_queries.sql`
+- File 7 builds and loads the 7 tables with primary keys, foreign keys, `UNIQUE` and `CHECK` rules, then checks counts and reconciles Q1.
+- File 8 has 5 window queries: RANK, LAG, running share, top-N per group (ROW_NUMBER), NTILE.
+- `run_pipeline.ps1` now also runs file 7. README and the guide (section 18) updated.
+- **Tested on the real data before delivery:** dimensions 30 / 1,120 / 13 / 67 / 29, facts 5,720 / 28,520, and every foreign key accepted.
+  Attack win % per map from the star schema equals the earlier answer (Bind 51.3 ... Haven 49.3), the LAG query reproduces the Power BI table
+  (Corrode -4.2 ... Sunset +2.0), and Omen's 3,660 picks match Q3.
+
+### 🔎 Finding: two source files agree with each other
+- Joining `team_agents` to `maps` matched all 5,704 team-maps exactly once, and the win/loss flag agreed with the map winner every time.
+- Useful to say in an interview: it's an independent consistency check between two files from the same source.
+
+### 🔎 Finding: why there is no "form over time" query
+- The dataset has no match dates. The row order in the CSVs looks newest-first but isn't something to rely on.
+  A "running win rate" would be a guess, so the running calculation in W3 uses cumulative *share* instead, which needs no timeline.
+
+### 🔎 Things that may go wrong with these files
+| Symptom | Likely cause and fix |
+|---|---|
+| `schema "clean" does not exist` / `relation clean.maps does not exist` | File 7 reads the clean tables. Run file 4 first (the pipeline does). |
+| `violates foreign key constraint` during load | A name in a fact table has no row in a dimension. Check the dimension `INSERT` covers every source of that name. |
+| `duplicate key value violates unique constraint` | The same combination appears twice. Check the join isn't multiplying rows (compare counts before and after the join). |
+| Window query returns an error about `WHERE` | You filtered on a window result in the same query. Wrap it in a CTE and filter outside. |
+| Different row counts from the expected values | Stop and investigate before continuing. A changed count means a changed join. |
+
+### 🐞 I14. `relation "star.fact_map_result" does not exist` in pgAdmin
+- **What happened:** running window query W1 in pgAdmin failed with SQLSTATE 42P01 (undefined table).
+- **What it means:** the query is fine; the database it ran against has no `star` schema. Two ways that happens:
+  1. pgAdmin is connected to a **different server/database** than the Docker one (same family as I2). The Docker database is `localhost`, **port 5433**;
+     the old Windows Postgres is port 5432 and never got the star schema.
+  2. Connected to the right database, but **file 7 hasn't been run there yet** (for example the pipeline was run before file 7 existed).
+- **How to tell which (run in the Query Tool):**
+  `SELECT schema_name FROM information_schema.schemata ORDER BY 1;`
+  - sees `raw` and `clean` but no `star` → cause 2, run file 7.
+  - sees no `raw`/`clean` either → cause 1, wrong server. Use the server registered with port 5433.
+  (A check by port number won't work: `inet_server_port()` shows 5432 even for Docker, because that is the port *inside* the container.)
+- **Lesson:** when "relation does not exist", check *where* you're connected before suspecting the SQL.
+  Look at the server name in pgAdmin's left tree, and list the schemas.
+
+### 🔧 C11. File 7 no longer contains `\set ON_ERROR_STOP on`
+- **Why:** `\set` is a psql-only command. The file's header said it could run in pgAdmin, but pgAdmin would stop with a syntax error on that line. That was my mistake.
+- **Change:** removed the line. When using psql, pass `-v ON_ERROR_STOP=1` (the pipeline script already does). The header now says so.
+- **Rule of thumb:** a line starting with a backslash is psql-only. Files 2 and 2_docker use `\copy` and `\set`, so they must be run in psql.
+
 ---
 
 ## 🔍 Data-quality problems found (and how each was handled)
@@ -298,6 +352,7 @@ Each one was found by *looking at the data* (`DISTINCT`, `COUNT`, comparing tota
 | DQ9 | **136 maps have no player stats** (mostly China league games). VLR.gg simply doesn't have them | NULL first kills grouped by tournament | kept as NULL; Q2 skips these maps | file 5 Q2 |
 | DQ10 | **The source's own summary file (`maps_stats.csv`) has attack and defense swapped on ~45% of maps** (537 of 1,186 single-map rows mirrored) | (version 1) compared its attack % with ours, map by map | not used. We calculate from raw scores instead. Proof our numbers are right: the first half of a Valorant map is always exactly 12 rounds, and all 2,859 maps with side data pass that check | v1 analysis, LEARNING_LOG |
 | DQ11 | **Duplicate ID** in the IDs file (one map with two game IDs) | duplicate-key check | (version 1) kept the ID used in other files; v2 doesn't need the IDs file | v1 only |
+| DQ12 | **16 team-maps have no agent data** (`team_agents` covers 5,704 of the 5,720 team-maps). The other 5,704 are fully consistent: each matches exactly one map, and its win/loss flag agrees with the map's winner in all 5,704 | found while building the star schema (5,720 vs 5,704 rows) | kept; `fact_agent_pick` simply has no rows for those 16; agent stats use only maps that have agent data | file 7, guide section 18 |
 
 ### Why DQ10 matters (best interview story)
 > "The dataset came with a pre-calculated attack/defense summary. Instead of trusting it, I calculated the same numbers

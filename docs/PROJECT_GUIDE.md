@@ -250,8 +250,8 @@ Concepts worth understanding deeply:
 ## 10. What comes next (step by step, harder each time)
 
 1. **Power BI dashboard** (next): connect to the `clean` tables, write DAX measures for win %, attack %, pick rate.
-2. **Phase 1b, harder SQL:** window functions (`RANK`, `LAG`) for season-to-season changes; a **star schema** (fact and
-   dimension tables) for faster, cleaner Power BI models; more data-quality tests.
+2. **Phase 1b, harder SQL (done, see section 18):** window functions (`RANK`, `LAG`) and a **star schema** (fact and
+   dimension tables). Next: more data-quality tests.
 3. **Phase 2:** Python script that pulls new matches from an API.
 4. **Phase 3:** cloud data lake (AWS S3).
 5. **Phase 4:** Snowflake warehouse + dbt.
@@ -828,3 +828,107 @@ Then run `3_check_data.sql` and `4_clean_data.sql` as before, or run everything 
 ### Retype from memory (practice)
 Close the file and write, in a scratch file, the 5 lines that read a CSV as text, rename its columns and write it into a table.
 Then compare with `read_csv()` and the `to_sql` call. Only the idea matters, not the exact syntax.
+
+
+---
+
+## 18. Star schema and window functions (files 7 and 8)
+
+### Star schema in one paragraph
+Split the data into **fact tables** (events you count: a team played a map, a team picked an agent) and **dimension tables**
+(the descriptive things: teams, maps, agents, tournaments, matches). Facts hold numbers and **keys** (ids); dimensions hold the names.
+Draw a fact in the middle with dimensions around it and it looks like a star.
+
+```
+                dim_tournament
+                      |
+dim_team ---- fact_map_result ---- dim_map          fact_agent_pick ---- dim_agent
+(as team AND          |                             (links to dim_team, dim_map, dim_match)
+ as opponent)     dim_match
+```
+
+### Why bother when the clean tables already work?
+- Each name is stored once, not repeated thousands of times.
+- Every question has the same shape: one fact table joined to a few dimensions.
+- Power BI relationships, dbt models and Snowflake all expect this shape.
+- It's a standard interview topic.
+- **Honest note:** 60k rows don't *need* a star schema. It's here to learn the modelling and be able to explain it.
+
+### Why not the alternatives
+| Option | Why not |
+|---|---|
+| Keep only the flat `clean` tables | Fine for this size, but shows no modelling skill and has no clean path to Power BI relationships. |
+| Snowflake schema (dimensions split into sub-dimensions) | More joins for no benefit at this size. |
+| One big table (OBT) | Repeats names everywhere; that's exactly what we're avoiding. |
+| The 9-table star schema from version 1 | Too much to hold in your head. This one has 5 dimensions + 2 facts. |
+
+### The tables
+| Table | One row means | Rows |
+|---|---|---|
+| `dim_tournament` | a tournament (with its season) | 30 |
+| `dim_match` | a match (a series between two teams) | 1,120 |
+| `dim_map` | a map | 13 |
+| `dim_team` | a team | 67 |
+| `dim_agent` | an agent | 29 |
+| `fact_map_result` | **a team on a map it played** (2 rows per map) | 5,720 |
+| `fact_agent_pick` | **an agent picked by a team on a map** (5 rows per team-map) | 28,520 |
+
+### The 7 ideas in file 7
+1. **Grain**: decide what one fact row means *before anything else*. Wrong grain = wrong numbers.
+2. **Primary key**: identifies a row. `GENERATED ALWAYS AS IDENTITY` makes the database number the rows (a **surrogate key**).
+3. **Foreign key** (`REFERENCES`): a column that must match a key in another table. The database refuses orphans, so
+   **a successful load proves every link is valid**.
+4. **`UNIQUE` / `CHECK`**: rules the database enforces (`won` can only be 0 or 1; a team appears once per map).
+5. **Two rows per map**: `UNION ALL` turns each map row into one row per team (team_a's view, then team_b's view).
+   That's why `dim_team` is joined **twice** in the load: once as the team, once as the opponent.
+6. **`map_played_id`**: the same number on both rows of a map, so a map can be put back together.
+7. **Reconciliation**: the star schema reproduces Q1's attack win % per map exactly (Bind 51.3 ... Haven 49.3).
+   If a new model doesn't match the old answer, the new model is wrong.
+
+### Design decisions (and why)
+- **No player table yet.** `clean.player_stats` stays as it is; a `dim_player` + `fact_player_map` is a later, optional step.
+- **`fact_agent_pick` holds dimension keys, not a link to `fact_map_result`.** Standard star design: facts connect to dimensions, not to each other.
+- **No `dim_season`.** Season is a column of `dim_tournament` (a tournament belongs to one season).
+- **No indexes yet.** 60k rows are instant; indexes on the foreign keys are the first thing to add if the data grows.
+
+### Window functions (file 8)
+**GROUP BY squashes rows; a window function adds a calculation but keeps every row.**
+```
+function(...) OVER (PARTITION BY a  ORDER BY b)
+                     restart per a   order inside the group
+```
+| Query | Function | Question answered | Result to check |
+|---|---|---|---|
+| W1 | `RANK() OVER (PARTITION BY season ORDER BY win_pct DESC)` | Top 5 teams per season (≥ 25 maps) | 2025: G2 69.0%, Paper Rex 65.5%. 2026: T1 61.9%, G2 61.5% |
+| W2 | `LAG(attack_pct) OVER (PARTITION BY map ORDER BY season)` | Attack win % change 2025 → 2026 | Corrode −4.2 ... Sunset +2.0 (same as Power BI) |
+| W3 | `SUM(picks) OVER ()` and `SUM(...) OVER (ORDER BY ...)` | Share of picks and running (cumulative) share | Omen 12.8%; the top 6 agents are 51% of all picks |
+| W4 | `ROW_NUMBER() OVER (PARTITION BY map ORDER BY picks DESC)` | Top 3 agents per map with pick and win rate | Omen is #1 on Ascent, Corrode, Haven, Lotus, Sunset |
+| W5 | `NTILE(4) OVER (ORDER BY win_pct DESC)` | Split 2026 teams into 4 tiers | 12 teams per tier; T1 top, PCIFIC bottom (21.1%) |
+
+Things worth knowing (interview material):
+- **RANK vs DENSE_RANK vs ROW_NUMBER**: ties give 1,2,2,4 / 1,2,2,3 / 1,2,3,4. W1 shows it live: two teams tie at 60.7% in 2026 (both rank 4),
+  and the next rank would be 6.
+- **You can't filter on a window result in the same query's `WHERE`**, because windows run after WHERE. Wrap the query in a CTE and filter outside (W1, W4).
+- **`PARTITION BY` is "GROUP BY without squashing"**; `OVER ()` with nothing in it means "the whole result".
+- **`LAG` gives NULL on the first row of each group**, so W2 filters those out (maps in only one season).
+- **Why no "running win rate over time"?** The dataset has no match dates, and file order isn't a trustworthy timeline.
+  It's a data limit, and saying so is better than faking an order.
+
+### Data checks that passed while building this
+- Every team-map in `team_agents` (5,704 of them) matches exactly one map in `clean.maps`, and its `won` flag agrees with the map's winner in **all 5,704**.
+  (Two independent source files agreeing is good evidence both are right.)
+- `fact_map_result` has 5,720 team-maps but `fact_agent_pick` covers only 5,704: **16 team-maps have no agent data** (see DQ12).
+
+### Explain it back (say these out loud without notes)
+1. What's the difference between a fact table and a dimension table? Give one example of each from this project.
+2. What is the grain of `fact_map_result`, and why does it have 2 rows per map?
+3. What does a foreign key guarantee? How did a successful load prove all the links were valid?
+4. Why is `dim_team` joined twice when loading `fact_map_result`?
+5. How does a window function differ from `GROUP BY`?
+6. In W1, why do two teams share rank 4 and why is there no rank 5?
+7. Why does W1 wrap the ranking in a CTE before filtering `season_rank <= 5`?
+8. Why did we check that the star schema gives the same attack win % as before?
+
+### Retype from memory (practice)
+Without looking, write a query that returns each map's attack win % with `LAG` showing the previous season's value.
+Then do the "top 3 per group" pattern with `ROW_NUMBER` for any other column (for example, top 3 teams per season by maps won).
