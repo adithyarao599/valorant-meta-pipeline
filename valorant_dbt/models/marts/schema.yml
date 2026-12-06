@@ -54,3 +54,126 @@ models:
         tests: [unique, not_null]
       - name: agent_name
         tests: [unique, not_null]
+
+  - name: fact_map_result
+    description: "Grain: one row per team per map (5,720 rows)."
+    columns:
+      - name: map_result_key
+        tests: [unique, not_null]
+      - name: map_played_id
+        tests: [not_null]
+      - name: match_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_key
+      - name: map_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: team_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: opponent_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: won
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+  - name: fact_agent_pick
+    description: "Grain: one row per agent pick (28,520 rows)."
+    columns:
+      - name: agent_pick_key
+        tests: [unique, not_null]
+      - name: match_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_key
+      - name: map_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: team_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: agent_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_agent')
+                field: agent_key
+      - name: won
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+
+  - name: fact_first_kills
+    description: "Grain: one row per team per map with player stats (5,448 rows)."
+    columns:
+      - name: first_kill_key
+        tests: [unique, not_null]
+      - name: map_played_id
+        tests: [not_null]
+      - name: match_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_match')
+                field: match_key
+      - name: map_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_map')
+                field: map_key
+      - name: team_key
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_team')
+                field: team_key
+      - name: first_kill_status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['More first kills', 'Fewer first kills', 'Tied']
+      - name: won
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1]

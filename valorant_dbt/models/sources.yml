@@ -8,6 +8,8 @@ sources:
     description: Cleaned VCT tables built by sql/4_clean_data.sql
     tables:
       - name: maps
-        description: One row per map played (13 distinct maps, 2,860 map rows)
+        description: One row per map played
       - name: team_agents
         description: Agent picks per team per map
+      - name: player_stats
+        description: One row per player per map (used for first kills)
