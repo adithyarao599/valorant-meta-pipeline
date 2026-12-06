@@ -5,7 +5,10 @@
 # Default: the data is loaded by sql/2_load_data_docker.sql (psql \copy).
 # With -PythonLoader: it is loaded by scripts/load_data.py instead (needs the Python setup in PROJECT_GUIDE section 17):
 #   .\scripts\run_pipeline.ps1 -PythonLoader
-param([switch]$PythonLoader)
+#
+# After the SQL files it runs dbt (dbt run + dbt test in valorant_dbt/), which builds the dbt_star schema and checks it.
+# Skip that part with:   .\scripts\run_pipeline.ps1 -SkipDbt
+param([switch]$PythonLoader, [switch]$SkipDbt)
 
 $ErrorActionPreference = "Stop"
 Get-Content .env | ForEach-Object {
@@ -36,4 +39,18 @@ foreach ($f in $files) {
     docker compose exec -T db psql -U $POSTGRES_USER -d $POSTGRES_DB -v ON_ERROR_STOP=1 -f "/sql/$f"
     if ($LASTEXITCODE -ne 0) { throw "$f failed" }
 }
-Write-Host "`nDone. Connect from pgAdmin / Power BI at localhost:$POSTGRES_PORT, database $POSTGRES_DB." -ForegroundColor Green
+if (-not $SkipDbt) {
+    $dbt = Join-Path (Get-Location) ".venv\Scripts\dbt.exe"
+    if (-not (Test-Path $dbt)) { $dbt = "dbt" }
+    Push-Location valorant_dbt
+    try {
+        Write-Host "`n=== dbt run ===" -ForegroundColor Cyan
+        & $dbt run
+        if ($LASTEXITCODE -ne 0) { throw "dbt run failed" }
+        Write-Host "`n=== dbt test ===" -ForegroundColor Cyan
+        & $dbt test
+        if ($LASTEXITCODE -ne 0) { throw "dbt test failed" }
+    } finally { Pop-Location }
+}
+
+Write-Host "`nDone. Connect from pgAdmin / Power BI at localhost:$POSTGRES_PORT, database $POSTGRES_DB (schemas: star = hand-built SQL, dbt_star = built by dbt)." -ForegroundColor Green
