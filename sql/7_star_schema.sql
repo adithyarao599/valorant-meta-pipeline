@@ -17,6 +17,7 @@
           dim_team --- fact_map_result --- dim_map          fact_agent_pick --- dim_agent
                             |                                  (also links to dim_team,
                         dim_match                               dim_map, dim_match)
+                  (fact_first_kills links to dim_match, dim_map and dim_team the same way)
 
    WHY BOTHER, when the clean tables already work?
      - Each name is stored ONCE (a team called "Paper Rex" exists in one row, not 400 rows).
@@ -33,6 +34,7 @@
    GRAIN (the most important decision): what does ONE row of the fact table mean?
      fact_map_result : one row per TEAM per MAP played  -> 2 rows per map (5,720 rows for 2,860 maps)
      fact_agent_pick : one row per AGENT picked by a team on a map -> 5 rows per team-map (28,520 rows)
+     fact_first_kills: one row per TEAM per MAP that has player stats -> 2 rows per map (5,448 rows for 2,724 maps)
    ===================================================================== */
 
 -- (No "\set ON_ERROR_STOP" line here: that is a psql-only command and pgAdmin would fail on it.
@@ -180,6 +182,56 @@ JOIN star.dim_map mp        ON mp.map_name = ta.map
 JOIN star.dim_team tm       ON tm.team_name = ta.team
 JOIN star.dim_agent ag      ON ag.agent_name = ta.agent;
 
+
+-- ---------------------------------------------------------------------
+-- FACT 3: first kills (added for the Power BI first-kill page)
+-- One row per team per map, for the 2,724 maps that have player stats (the other 136 have none: see DQ9).
+-- Built from the player rows: a team's first kills on a map = the sum of its players' first kills.
+-- first_kill_lead is from THIS team's point of view: positive = this team got more first kills, 0 = tie, negative = fewer.
+-- So each map has one 'More first kills' row (the leader) and one 'Fewer first kills' row, or two 'Tied' rows.
+-- Win % of the first-kill leader = 'More first kills' rows that won / all 'More first kills' rows.
+-- map_played_id is copied from fact_map_result, so a map's rows still match across the two facts.
+-- ---------------------------------------------------------------------
+CREATE TABLE star.fact_first_kills (
+    first_kill_key        INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    map_played_id         INT NOT NULL,
+    match_key             INT NOT NULL REFERENCES star.dim_match (match_key),
+    map_key               INT NOT NULL REFERENCES star.dim_map (map_key),
+    team_key              INT NOT NULL REFERENCES star.dim_team (team_key),
+    first_kills           INT NOT NULL,
+    opponent_first_kills  INT NOT NULL,
+    first_kill_lead       INT NOT NULL,
+    first_kill_status     TEXT NOT NULL,   -- 'More first kills' / 'Fewer first kills' / 'Tied' (a label that Power BI measures can filter on)
+    won                   INT NOT NULL CHECK (won IN (0, 1)),
+    UNIQUE (map_played_id, team_key)
+);
+
+WITH fk AS (
+    SELECT tournament, stage, phase, match, map, team, SUM(first_kills) AS first_kills
+    FROM clean.player_stats
+    GROUP BY tournament, stage, phase, match, map, team
+)
+INSERT INTO star.fact_first_kills
+    (map_played_id, match_key, map_key, team_key, first_kills, opponent_first_kills, first_kill_lead, first_kill_status, won)
+SELECT f.map_played_id, f.match_key, f.map_key, f.team_key,
+       a.first_kills, b.first_kills, a.first_kills - b.first_kills,
+       CASE WHEN a.first_kills > b.first_kills THEN 'More first kills'
+            WHEN a.first_kills < b.first_kills THEN 'Fewer first kills'
+            ELSE 'Tied' END,
+       f.won
+FROM star.fact_map_result f
+JOIN star.dim_match dm      ON dm.match_key = f.match_key
+JOIN star.dim_tournament dt ON dt.tournament_key = dm.tournament_key
+JOIN star.dim_map mp        ON mp.map_key = f.map_key
+JOIN star.dim_team tm       ON tm.team_key = f.team_key
+JOIN star.dim_team op       ON op.team_key = f.opponent_key
+JOIN fk a ON a.tournament = dt.tournament AND a.stage = dm.stage AND a.phase = dm.phase
+         AND a.match = dm.match_name AND a.map = mp.map_name AND a.team = tm.team_name
+JOIN fk b ON b.tournament = dt.tournament AND b.stage = dm.stage AND b.phase = dm.phase
+         AND b.match = dm.match_name AND b.map = mp.map_name AND b.team = op.team_name
+WHERE a.first_kills IS NOT NULL
+  AND b.first_kills IS NOT NULL;
+
 -- ---------------------------------------------------------------------
 -- CHECKS (expected values in the last column)
 -- ---------------------------------------------------------------------
@@ -189,7 +241,8 @@ UNION ALL SELECT 'dim_map',          COUNT(*), 13    FROM star.dim_map
 UNION ALL SELECT 'dim_team',         COUNT(*), 67    FROM star.dim_team
 UNION ALL SELECT 'dim_agent',        COUNT(*), 29    FROM star.dim_agent
 UNION ALL SELECT 'fact_map_result',  COUNT(*), 5720  FROM star.fact_map_result
-UNION ALL SELECT 'fact_agent_pick',  COUNT(*), 28520 FROM star.fact_agent_pick;
+UNION ALL SELECT 'fact_agent_pick',  COUNT(*), 28520 FROM star.fact_agent_pick
+UNION ALL SELECT 'fact_first_kills', COUNT(*), 5448  FROM star.fact_first_kills;
 
 -- Reconciliation: Q1 (attack win % per map) must give the same answer from the star schema as before.
 SELECT dmap.map_name,
@@ -198,5 +251,12 @@ FROM star.fact_map_result f
 JOIN star.dim_map dmap ON dmap.map_key = f.map_key
 GROUP BY dmap.map_name
 ORDER BY attack_win_pct DESC;
--- Expect: Bind 51.3, Split 50.9, Summit 50.7, Lotus 50.6, Icebox 50.5, Corrode 50.2, Pearl 49.8,
+
+-- Reconciliation 2: Q2 (first-kill leader wins) from the star schema. Expect WON 1825 | LOST 664 | Tie 235 maps.
+SELECT COUNT(*) FILTER (WHERE first_kill_status = 'More first kills' AND won = 1) AS leader_won,
+       COUNT(*) FILTER (WHERE first_kill_status = 'More first kills' AND won = 0) AS leader_lost,
+       COUNT(DISTINCT map_played_id) FILTER (WHERE first_kill_status = 'Tied')    AS tied_maps
+FROM star.fact_first_kills;
+
+-- Expect (query 1): Bind 51.3, Split 50.9, Summit 50.7, Lotus 50.6, Icebox 50.5, Corrode 50.2, Pearl 49.8,
 --         Abyss 49.6, Breeze 49.6, Fracture 49.5, Ascent / Sunset / Haven 49.3

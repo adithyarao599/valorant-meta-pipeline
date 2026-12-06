@@ -13,8 +13,12 @@ SQL + Power BI analysis of professional Valorant: **VCT 2025–2026, 2,860 maps,
 ## How it works
 
 ```
-Kaggle CSVs ──▶ PostgreSQL: raw (as-is) ──▶ clean (7 data fixes) ──▶ SQL answers ──▶ Power BI
+Kaggle CSVs ──▶ PostgreSQL: raw (as-is) ──▶ clean (7 data fixes) ──▶ star schema (SQL, and dbt) ──▶ SQL answers ──▶ Power BI
 ```
+
+dbt builds the star schema as tested models (lineage graph below). The hand-built `star` schema and the dbt-built `dbt_star` schema hold the same rows; the comparison queries prove it.
+
+![dbt lineage graph](docs/dbt_lineage.png)
 
 | File | What it does |
 |---|---|
@@ -28,8 +32,10 @@ Kaggle CSVs ──▶ PostgreSQL: raw (as-is) ──▶ clean (7 data fixes) ─
 | `sql/4_clean_data.sql` | fixes 7 data-quality problems and builds the clean tables |
 | `sql/5_answer_questions.sql` | warm-up queries and the 3 project questions |
 | `sql/6_tables_for_powerbi.sql` | builds the first-kill table used by the dashboard |
-| `sql/7_star_schema.sql` | star schema: 5 dimension tables + 2 fact tables (schema `star`) |
+| `sql/7_star_schema.sql` | star schema: 5 dimension tables + 3 fact tables (schema `star`) |
 | `sql/8_window_queries.sql` | 5 window-function queries (RANK, LAG, running share, top-N per group, NTILE) |
+| `valorant_dbt/` | dbt project: the star schema rebuilt as 8 tested models (schema `dbt_star`), 67 tests |
+| `sql/9_compare_dbt_dims.sql`, `sql/10_compare_dbt_facts.sql` | prove the dbt tables hold the same rows as the hand-built `star` schema |
 
 ## Data quality highlights
 - A team (NRG) was mislabeled as "Mega Minors" across every source file. Fixed in the clean layer.
@@ -46,6 +52,8 @@ Full details: [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md) · Step-by-step exp
 4. In PowerShell, from the project folder: `.\scripts\run_pipeline.ps1`
 5. Connect pgAdmin or Power BI to `localhost`, port **5433**, database `valorant`.
 
+The pipeline script also runs `dbt run` and `dbt test` at the end. One-time dbt setup: `pip install -r requirements.txt`, then create `~/.dbt/profiles.yml` with profile `valorant_dbt` (host `localhost`, port 5433, database `valorant`, schema `dbt_star`; see `docs/PROJECT_GUIDE.md` section 20). Skip dbt with `-SkipDbt`.
+
 Optional: load the data with Python instead of `\copy`: `pip install -r requirements.txt`, then `.\scripts\run_pipeline.ps1 -PythonLoader`.
 
 (Without Docker: create a PostgreSQL database and run the files in `sql/` in order, using `2_load_data.sql` in psql.)
@@ -58,7 +66,8 @@ Optional: load the data with Python instead of `\copy`: `pip install -r requirem
 - [x] Phase 1b: star schema and window functions
 - [ ] Phase 2: Python + API ingestion
 - [ ] Phase 3: AWS S3 data lake
-- [ ] Phase 4: Snowflake + dbt
+- [x] dbt: star schema as tested models (67 tests)
+- [ ] Phase 4: Snowflake
 - [ ] Phase 5: automation (GitHub Actions)
 
 ## Data source

@@ -333,6 +333,90 @@ The "most defense-sided" card was skipped on purpose: Haven, Ascent and Sunset t
 - **Change:** removed the line. When using psql, pass `-v ON_ERROR_STOP=1` (the pipeline script already does). The header now says so.
 - **Rule of thumb:** a line starting with a backslash is psql-only. Files 2 and 2_docker use `\copy` and `\set`, so they must be run in psql.
 
+## Sunday, 6 Dec 2026 (evening): Power BI on the star schema
+
+### 🧭 D9. Rebuild the Power BI model on the star schema
+- **Why:** version 1 had 4 unrelated tables, one season slicer per page and measures tied to table quirks (`team_a`/`team_b`).
+  On a star schema one slicer drives every page, and the model matches what dbt/Snowflake use.
+- **Approach:** migrate the existing report in place (backup first; v1 is also in Git history) instead of starting a new file,
+  so the layout work is kept. Steps are in PROJECT_GUIDE section 19.
+- **Not changed:** the visual design, the colors, the measures that only read other measures.
+
+### 🔧 C12. Third fact table: `star.fact_first_kills`
+- **Why:** page 2 (first kills) came from `clean.map_first_kills`, which can't be related to the dimensions. A star-schema model needs it as a fact.
+- **Grain:** one row per team per map that has player stats (5,448 rows = 2,724 maps x 2). Carries the team's first kills, the opponent's, the lead and a text status.
+- **`first_kill_status` column:** 'More first kills' / 'Fewer first kills' / 'Tied'. Reason in the next entry.
+- **Tested:** leader won 1,825, lost 664, tied maps 235, the same as the Q2 answer in file 5 and the old Power BI page.
+  File 6 was already joining on the full map key (tournament, stage, phase, match, map), so it was correct. Checked, since 80 maps share (tournament, match, map) across stages.
+
+### 🔎 Design lesson: `CALCULATE` replaces filters on the same column
+- A measure like `CALCULATE(..., first_kill_lead > 0)` used on a chart whose axis is `first_kill_lead` would **overwrite the axis value**, so every bar would show the overall 73.3%.
+- **Fix by design:** filter on a different column (`first_kill_status`), so the axis keeps working. (Alternative: `KEEPFILTERS`, which is more advanced.)
+- This is the same behaviour the `CALCULATE(..., season = 2025)` change measures rely on. Same mechanism, opposite use.
+
+### 🔎 Design lesson: filters flow dimension to fact, not back
+- The season slicer filters the facts but **not** `dim_map`, so `DISTINCTCOUNT(dim_map[map_name])` stays 13. Count keys in the fact table instead (`Map Pool Text`).
+- Charts stay correct because maps with no games return blank, and visuals drop blank rows.
+
+### 🔎 Design lesson: a new slicer can change what a measure means
+- With a team slicer, `Attack Win %` becomes "share of this team's round wins that came on attack", not an attack win rate.
+  It is a **map-level** measure: use it with map / tournament / season slicers.
+- `More FK Win %` works per team: Paper Rex wins 78.4% of maps (102) where they get more first kills.
+
+### 🔎 Things that may go wrong in this step
+| Symptom | Likely cause and fix |
+|---|---|
+| `Maps Played` shows 5,720 or a doubled number | Used `COUNTROWS` on `fact_map_result`. Each map has 2 rows; use `DISTINCTCOUNT(map_played_id)`. |
+| A slicer does nothing on a visual | No active relationship path from that dimension to the visual's table. Check Model view. |
+| Auto-detected relationship is wrong or both-ways | Delete it and create it by hand: many-to-one, single direction. |
+| "Can't create relationship: ambiguous path" | Two active paths between the same tables (usually `opponent_key`). Make `opponent_key` inactive. |
+| Cannot connect after changing the server | Server must be `localhost:5433`; credentials re-entered under Edit Permissions (Database tab). |
+| "Encryption not supported" prompt | Docker Postgres has no SSL locally. Accept the unencrypted connection. |
+| Cannot delete the `maps` table | A visual or measure still uses it. Re-point it first. |
+| Every column in the lead chart shows 73.3% | A measure filters `first_kill_lead` inside `CALCULATE`. Filter on `first_kill_status` instead. |
+| Card shows 13 maps for 2025 | `DISTINCTCOUNT(dim_map[...])`: use `DISTINCTCOUNT(fact_map_result[map_key])`. |
+
+### 🐞 I15. "I can't find the `.bak` backup file"
+- **What happened:** the instructions said to "copy the .pbix to ...pbix.bak". Nothing creates that file automatically, so the folder had no backup.
+- **Fix:** copy and rename it yourself in File Explorer (Ctrl + C, Ctrl + V, then rename to `valorant_dashboard_v1_backup.pbix.bak`).
+  If Windows hides file extensions, turn them on (View → Show → File name extensions) so the rename doesn't end up as `.pbix.bak.pbix`.
+- **Why `.bak`:** `.gitignore` excludes `*.pbix.bak`, so the backup stays on your laptop and out of GitHub. Version 1 is also safe in Git history.
+- **Lesson:** my instruction assumed the file existed. Instructions for a first-timer must say who creates a thing, and where it appears.
+
+### 🔎 Note: where "Transform data" lives
+- It's in **Power BI Desktop** (the app), **Home tab → Transform data**. The ▾ next to it has *Data source settings*, which is where the server and password are changed.
+- *Transform data* opens the Power Query Editor, a separate window. For a connection change you only use the dialog, then **Apply changes** in the main window.
+- **Where things are in Power BI Desktop:** ribbon (top), Report / Table / Model view icons (left edge), Filters / Visualizations / Data panes (right).
+- The guide's section 19 now has the full first-timer walkthrough, including where each button is.
+
+
+## Sunday, 6 Dec 2026 (night): dbt on the star schema
+
+### 🧭 D10. Add dbt (and only dbt) as the one extra tool
+- **Decision:** after Docker, the Python loader and the star schema, add **dbt** to rebuild the star schema as tested models. Skipped for now: GitHub Actions, AWS S3, Snowflake (I can't yet explain those well enough to defend them).
+- **Why dbt:** it is a small step from SQL I already know, it gives tests and a lineage graph, and it is common in analytics engineering roles.
+- **Honest note:** for 60,000 rows dbt is not required. It is here to show how tested, ordered models work, not because the data needs it.
+
+### 🔧 C13. dbt project `valorant_dbt/`
+- Installed `dbt-postgres` in the project's `.venv`; connection in `C:\Users\<me>\.dbt\profiles.yml` (outside the repo, because of the password). Host `localhost`, port 5433, schema `dbt_star`.
+- 5 dimension models + 3 fact models, 67 tests (4 custom: one row per team per map x2, row counts, first-kill leader split).
+- Proof of equality with the hand-built schema: `sql/9_compare_dbt_dims.sql` and `sql/10_compare_dbt_facts.sql` (`EXCEPT` queries; surrogate keys are left out of the fact comparison because their numbering order is not guaranteed).
+- `run_pipeline.ps1` now runs `dbt run` and `dbt test` at the end (`-SkipDbt` to skip).
+- **Result:** `dbt run` PASS=8, `dbt test` PASS=67.
+
+### 🐞 I16. KPI cards showed nothing (real cause)
+- **What happened:** my first diagnosis was "dark text on a dark background". Inspecting the saved `.pbix` showed the real problem: two cards were `kpi` visuals (a different visual type), and the other two were *column charts* holding only a tooltip field, so they had no value to show.
+- **Fix:** delete those four and add **Card (new)** visuals, one measure each.
+- **Also found:** the report page is **1920 x 1080**, not 1280 x 720. Every size and position in my earlier layout tables needs to be multiplied by 1.5.
+- **Lesson:** I guessed the cause from a screenshot. Opening the file would have shown the truth first.
+
+### 🐞 I17. `dbt docs serve`: `WinError 10013`
+- **What happened:** `dbt docs serve` failed with "an attempt was made to access a socket in a way forbidden by its access permissions".
+- **Cause:** the default port 8080 is in use or reserved on this Windows PC (Docker and Hyper-V can reserve ports).
+- **Fix:** `dbt docs serve --port 8099`. To see reserved ranges: `netsh interface ipv4 show excludedportrange protocol=tcp`.
+- **Note:** the `KeyboardInterrupt` traceback at the end of the log is just Ctrl+C stopping the server. It is not an error.
+- **Lesson:** a "permission denied" on a socket usually means the port, not a missing permission on your account.
+
 ---
 
 ## 🔍 Data-quality problems found (and how each was handled)

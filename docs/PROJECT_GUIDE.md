@@ -860,7 +860,7 @@ dim_team ---- fact_map_result ---- dim_map          fact_agent_pick ---- dim_age
 | Keep only the flat `clean` tables | Fine for this size, but shows no modelling skill and has no clean path to Power BI relationships. |
 | Snowflake schema (dimensions split into sub-dimensions) | More joins for no benefit at this size. |
 | One big table (OBT) | Repeats names everywhere; that's exactly what we're avoiding. |
-| The 9-table star schema from version 1 | Too much to hold in your head. This one has 5 dimensions + 2 facts. |
+| The 9-table star schema from version 1 | Too much to hold in your head. This one has 5 dimensions + 3 facts. |
 
 ### The tables
 | Table | One row means | Rows |
@@ -872,6 +872,7 @@ dim_team ---- fact_map_result ---- dim_map          fact_agent_pick ---- dim_age
 | `dim_agent` | an agent | 29 |
 | `fact_map_result` | **a team on a map it played** (2 rows per map) | 5,720 |
 | `fact_agent_pick` | **an agent picked by a team on a map** (5 rows per team-map) | 28,520 |
+| `fact_first_kills` | **a team on a map that has player stats**, with its first kills, the opponent's and the lead (added in section 19) | 5,448 |
 
 ### The 7 ideas in file 7
 1. **Grain**: decide what one fact row means *before anything else*. Wrong grain = wrong numbers.
@@ -932,3 +933,356 @@ Things worth knowing (interview material):
 ### Retype from memory (practice)
 Without looking, write a query that returns each map's attack win % with `LAG` showing the previous season's value.
 Then do the "top 3 per group" pattern with `ROW_NUMBER` for any other column (for example, top 3 teams per season by maps won).
+
+
+---
+
+## 19. Power BI on the star schema (real relationships)
+
+### Why do this?
+Version 1 of the dashboard had 4 separate tables with no links. Each page had its own season slicer on its own table,
+and the pages could never filter each other. With the star schema:
+- **One season slicer** can filter every page (the season lives in `dim_tournament`).
+- You can add a **tournament**, **team** or **map** slicer once, and every visual that can use it, does.
+- The model has the same shape as in dbt, Snowflake and every Power BI course. Interviewers recognize it.
+
+### What a relationship is
+A relationship says "this column in table A matches this column in table B", so a filter on B also filters A.
+- **Many-to-one (`*:1`)**: many fact rows point to one dimension row (many results for one team).
+- **Filter direction: single.** A filter flows from the **dimension (the "one" side) down to the fact (the "many" side)**: pick a map → only that map's rows.
+  It never flows back up. Keep it single. Two-way filters cause ambiguity and slow reports.
+- **Chain:** `dim_tournament → dim_match → fact`. Picking a season filters tournaments, then matches, then the facts.
+- **Facts never connect to each other.** All three facts connect only to dimensions. Shared dimensions (map, team, match) are what let one slicer filter several facts.
+
+### The role-playing dimension (team and opponent)
+`fact_map_result` has two team columns: `team_key` and `opponent_key`. Both point to `dim_team`.
+Power BI allows only **one active** relationship between two tables, so `team_key` is active and `opponent_key` is **inactive** (a dotted line).
+Inactive means "exists, but isn't used unless a measure asks with `USERELATIONSHIP`". We don't need the opponent side for the dashboard,
+but keeping it is correct modelling: "dim_team plays two roles".
+
+### The 12 relationships (Model view)
+| From (many side) | To (one side) | Active |
+|---|---|---|
+| `fact_map_result[map_key]` | `dim_map[map_key]` | yes |
+| `fact_map_result[match_key]` | `dim_match[match_key]` | yes |
+| `fact_map_result[team_key]` | `dim_team[team_key]` | yes |
+| `fact_map_result[opponent_key]` | `dim_team[team_key]` | **no** |
+| `fact_agent_pick[map_key]` | `dim_map[map_key]` | yes |
+| `fact_agent_pick[match_key]` | `dim_match[match_key]` | yes |
+| `fact_agent_pick[team_key]` | `dim_team[team_key]` | yes |
+| `fact_agent_pick[agent_key]` | `dim_agent[agent_key]` | yes |
+| `fact_first_kills[map_key]` | `dim_map[map_key]` | yes |
+| `fact_first_kills[match_key]` | `dim_match[match_key]` | yes |
+| `fact_first_kills[team_key]` | `dim_team[team_key]` | yes |
+| `dim_match[tournament_key]` | `dim_tournament[tournament_key]` | yes |
+
+All are `*:1` with a single filter direction. The last row is the chain link (`dim_tournament` is the "one" side).
+
+### Step by step (first-timer version)
+
+**Where you'll work:** the **Power BI Desktop** app (the program you built the dashboard in; not the Power BI website).
+Quick map of the window:
+- **Top ribbon:** tabs *File, Home, Insert, Modeling, View, Help*. Extra tabs such as *Measure tools* appear when you select something.
+- **Left edge, 3 icons:** **Report view** (charts), **Table view** (grid of data), **Model view** (boxes and lines: the relationships).
+- **Right side panes:** *Filters*, *Visualizations* (the field wells such as X-axis, Y-axis), *Data* (your tables and measures).
+- **Power Query Editor:** a separate window that opens from *Transform data*. We only use it to change the connection, then close it.
+Menu names vary slightly between Power BI versions. If a button is missing, look in the same ribbon tab or the `...` menu.
+
+**Step 0. Back up the report and refresh the database.**
+1. Close Power BI Desktop (save if it asks).
+2. Open **File Explorer** → `D:\Data_Project\Valorant\powerbi`. The backup is **not created automatically**; you make it yourself.
+3. Click `valorant_dashboard.pbix` → **Ctrl + C**, then **Ctrl + V**. A copy appears, named `valorant_dashboard - Copy.pbix`.
+4. Right-click the copy → **Rename** → type `valorant_dashboard_v1_backup.pbix.bak` → Enter. Windows warns that changing the extension may make the file unusable: click **Yes**.
+   - If the rename gives `...pbix.bak.pbix`, Windows is hiding extensions. In File Explorer: **View → Show → File name extensions**, then rename again.
+   - `.bak` files are git-ignored. To restore later: rename it back to end in `.pbix`.
+5. Open **Docker Desktop** and wait for "Engine running". In PowerShell, in the project folder, run `.\scripts\run_pipeline.ps1`. The last table printed should list 8 rows, ending with `fact_first_kills | 5448`.
+
+**Step 1. Point the report at the Docker database (port 5433).**
+1. Double-click `valorant_dashboard.pbix` to open it in Power BI Desktop.
+2. **Home** tab → find the **Transform data** button (a table with a pencil) → click the small **▾ arrow** under or beside it → **Data source settings**.
+3. In the dialog, under *Data sources in current file*, click the PostgreSQL entry (it shows `localhost` and the database name).
+4. Click **Change Source...** at the bottom. Set **Server** to `localhost:5433` and **Database** to `valorant` (lowercase) → **OK**.
+5. Click **Edit Permissions...** → under *Credentials* click **Edit...** → choose the **Database** tab → User name `postgres`, Password = the one in your `.env` file → **Save** → **OK**.
+   - If the connection fails with an encryption or SSL error, tick off **Encrypt connections** in this dialog and try again. The local Docker database has no SSL.
+6. **Close** the dialog. A yellow bar may appear: *"There are pending changes in your queries"* → click **Apply changes**. Accept any "unencrypted connection" prompt (it's your own laptop).
+7. **Home → Refresh**. Page 1 should look unchanged: same 13 maps, Bind 51.3%.
+   (The old `clean` tables exist in the Docker database too, with identical data. That's why nothing changes yet.)
+
+**Step 2. Load the 8 new tables.**
+1. **Home → Get data ▾ → More... →** type `PostgreSQL` in the search box → **PostgreSQL database → Connect**.
+2. Server `localhost:5433`, Database `valorant`, Data Connectivity mode **Import** → **OK**. (It may ask for credentials once; use the same user and password.)
+3. In the **Navigator** window, expand `valorant` → `star`. Tick all 8: `dim_agent`, `dim_map`, `dim_match`, `dim_team`, `dim_tournament`, `fact_agent_pick`, `fact_first_kills`, `fact_map_result`. Click **Load**.
+4. In the **Data pane** (right side), the new tables will have names like `star dim_map`. **Right-click each → Rename** and remove the `star` part, so they read `dim_map`, `fact_map_result`, etc. Do this **before** writing any measures (see I8).
+
+**Step 3. Build the relationships.**
+1. Click the **Model view** icon (3rd icon on the left edge). You'll see one box per table.
+2. **Home → Manage relationships.** Power BI may have guessed some. Compare each with the table below, and **Delete** any that aren't in it.
+3. Click **New relationship**. In the dialog:
+   - top table: pick the **fact** table, then click its key column (it highlights);
+   - bottom table: pick the **dimension** table, then click the matching column;
+   - **Cardinality:** `Many to one (*:1)` · **Cross-filter direction:** `Single` · tick **Make this relationship active** (untick only for the opponent row) → **Save**.
+4. Repeat for all 12 rows:
+
+| Fact / many side (top) | Dimension / one side (bottom) | Active |
+|---|---|---|
+| `fact_map_result[map_key]` | `dim_map[map_key]` | yes |
+| `fact_map_result[match_key]` | `dim_match[match_key]` | yes |
+| `fact_map_result[team_key]` | `dim_team[team_key]` | yes |
+| `fact_map_result[opponent_key]` | `dim_team[team_key]` | **no (untick)** |
+| `fact_agent_pick[map_key]` | `dim_map[map_key]` | yes |
+| `fact_agent_pick[match_key]` | `dim_match[match_key]` | yes |
+| `fact_agent_pick[team_key]` | `dim_team[team_key]` | yes |
+| `fact_agent_pick[agent_key]` | `dim_agent[agent_key]` | yes |
+| `fact_first_kills[map_key]` | `dim_map[map_key]` | yes |
+| `fact_first_kills[match_key]` | `dim_match[match_key]` | yes |
+| `fact_first_kills[team_key]` | `dim_team[team_key]` | yes |
+| `dim_match[tournament_key]` | `dim_tournament[tournament_key]` | yes |
+
+   The last row is a dimension chained to a dimension. It should show `Many to one (*:1)` with `dim_match` on the many side.
+5. Close the dialog. In the diagram, drag the boxes so the dimensions are on top and the facts below. You should see lines from each fact up to its dimensions, and one **dotted** line (the inactive opponent link).
+6. **Hide the key columns** so nobody drops an id into a chart: click a table box, then **Ctrl + click** its `*_key` columns (and `map_played_id`) → in the **Properties** pane on the right set **Is hidden** to Yes (or right-click → *Hide in report view*).
+
+**Step 4. Move your measures, then create or replace them.**
+1. **Report view** (1st icon). In the Data pane, expand the `maps` table: your measures have a small calculator icon.
+2. Click a measure → the **Measure tools** tab appears in the ribbon → set **Home table** to `fact_map_result`. Do this for every page 1 measure. (If Ctrl + click multi-select works in your version, do them together.)
+   Reason: deleting `maps` later would delete any measure still living in it.
+3. For each formula below: **if the measure already exists, click it and replace the formula in the formula bar; if it doesn't, click the table `fact_map_result` → Home → New measure and type it.** To replace: click into the formula bar, **Ctrl + A**, paste, press **Enter**.
+   Errors in other measures while you're halfway through are normal; they clear once everything is rewritten.
+
+```DAX
+Attack Win % =
+DIVIDE(
+    SUM(fact_map_result[attack_rounds_won]),
+    SUM(fact_map_result[attack_rounds_won]) + SUM(fact_map_result[defense_rounds_won])
+)
+
+Maps Played = DISTINCTCOUNT(fact_map_result[map_played_id])
+
+Maps Analysed =
+CALCULATE(
+    DISTINCTCOUNT(fact_map_result[map_played_id]),
+    FILTER(fact_map_result, fact_map_result[attack_rounds_won] + fact_map_result[defense_rounds_won] > 0)
+)
+
+Overtime Maps % =
+DIVIDE(
+    CALCULATE(DISTINCTCOUNT(fact_map_result[map_played_id]), fact_map_result[overtime_rounds_won] > 0),
+    [Maps Played]
+)
+
+Map Pool Text = DISTINCTCOUNT(fact_map_result[map_key]) & " map pool"
+
+Top Attack Map =
+VAR per_map = ADDCOLUMNS(VALUES(dim_map[map_name]), "win", [Attack Win %])
+RETURN MAXX(TOPN(1, per_map, [win], DESC), dim_map[map_name])
+
+Top Attack Map Win % = MAXX(VALUES(dim_map[map_name]), [Attack Win %])
+
+Low Attack Map Win % = MINX(VALUES(dim_map[map_name]), [Attack Win %])
+
+Most Defense Maps =
+VAR per_map = ADDCOLUMNS(VALUES(dim_map[map_name]), "win", ROUND([Attack Win %], 3))
+VAR low = MINX(per_map, [win])
+RETURN CONCATENATEX(FILTER(per_map, [win] = low), dim_map[map_name], ", ", dim_map[map_name], ASC)
+
+Spread Pts = ([Top Attack Map Win %] - [Low Attack Map Win %]) * 100
+
+Balance Text = IF([Spread Pts] <= 3, "very balanced pool", "some maps lean hard")
+
+Diff vs 50% = [Attack Win %] - 0.5
+
+Attack Bar Color = IF([Attack Win %] >= 0.5, "#E07B39", "#5B78E5")
+
+Attack Win % 2025 = CALCULATE([Attack Win %], dim_tournament[season] = 2025)
+
+Attack Win % 2026 = CALCULATE([Attack Win %], dim_tournament[season] = 2026)
+
+Change 25 to 26 =
+IF(
+    NOT ISBLANK([Attack Win % 2025]) && NOT ISBLANK([Attack Win % 2026]),
+    [Attack Win % 2026] - [Attack Win % 2025]
+)
+
+Change Color = IF([Change 25 to 26] >= 0, "#E07B39", "#5B78E5")
+
+Move Text = FORMAT([Attack Win % 2025] * 100, "0.0") & " → " & FORMAT([Attack Win % 2026] * 100, "0.0")
+
+Change Pts = [Change 25 to 26] * 100
+
+Abs Change = ABS([Change 25 to 26])
+```
+   Formats (click the measure → Measure tools → Format): `Attack Win %`, `Overtime Maps %`, `Top Attack Map Win %`, `Low Attack Map Win %` = Percentage, 1 decimal ·
+   `Maps Played`, `Maps Analysed` = Whole number with thousands separator · `Spread Pts` = Custom `0.0" pts"` ·
+   `Diff vs 50%` and `Change 25 to 26` = Custom `+0.0%;-0.0%;0.0%` · `Change Pts` = Custom `+0.0;-0.0;0.0`.
+
+   What changed and why:
+   - `Attack Win %` is simpler: each fact row is one team's view, so summing attack rounds won over both teams' rows gives the same number as before.
+   - `Maps Played` uses `DISTINCTCOUNT(map_played_id)` because each map now has **two rows**; `COUNTROWS` would double it (5,720).
+   - `Maps Analysed` skips the one map with no side data, so it reads 2,859 (1,271 with 2025 selected, because that map is a 2025 map).
+   - **A filter flows from dimension to fact, not back.** The season slicer filters the facts but not `dim_map`, so `DISTINCTCOUNT(dim_map[map_name])` would stay 13 for 2025.
+     That's why `Map Pool Text` counts `map_key` **in the fact table**. Maps with no games return blank, and visuals drop blank rows.
+
+**Step 5. Re-point page 1's visuals to the new fields.**
+For each visual: click it, look at the **Visualizations** pane (field wells such as *Y-axis*), **drag the new field** from the Data pane into the well, then remove the old field with the **X** beside it.
+
+| Visual | Old field | New field |
+|---|---|---|
+| Season slicer | `maps[season]` | `dim_tournament[season]` |
+| Main bar chart, Y-axis | `maps[map]` | `dim_map[map_name]` |
+| "Biggest moves" table, map column (if you built it) | `maps[map]` | `dim_map[map_name]` |
+| KPI cards | measure names stay the same | nothing to change |
+
+Check page 1 against the table in "Check against SQL" below. When it matches, **delete the `maps` table**: Data pane → right-click `maps` → **Delete from model**.
+If Power BI says something depends on it, a visual or measure still uses it; fix that first.
+
+**Step 6. Page 2: first-kill measures and visuals.**
+Click the `fact_first_kills` table → **Home → New measure** for each:
+```DAX
+Maps With Leader =
+CALCULATE(COUNTROWS(fact_first_kills), fact_first_kills[first_kill_status] = "More first kills")
+
+Leader Won Maps =
+CALCULATE(COUNTROWS(fact_first_kills),
+          fact_first_kills[first_kill_status] = "More first kills",
+          fact_first_kills[won] = 1)
+
+Leader Lost Maps = [Maps With Leader] - [Leader Won Maps]
+
+Tied Maps =
+CALCULATE(DISTINCTCOUNT(fact_first_kills[map_played_id]), fact_first_kills[first_kill_status] = "Tied")
+
+More FK Win % = DIVIDE([Leader Won Maps], [Maps With Leader])
+```
+Format `More FK Win %` as Percentage, 1 decimal. Then on page 2:
+
+| Visual | Change |
+|---|---|
+| Card (73.3%) | drag in the new `More FK Win %` and remove the old one |
+| Column chart | X-axis `fact_first_kills[first_kill_lead]` (click its ▾ → **Don't summarize**), filter it to 1–10 in the Filters pane, Y-axis `More FK Win %` |
+| Donut | delete it. Add a **100% stacked bar chart** and drop `Leader Won Maps`, `Leader Lost Maps`, `Tied Maps` into **X-axis** (a donut needs one category field, and these are three measures) |
+| Season slicer | `dim_tournament[season]` |
+
+When page 2 matches the check table, delete the old `map_first_kills` table the same way as `maps`.
+
+Why the measures filter on `first_kill_status` and not on `first_kill_lead > 0`: the column chart already uses `first_kill_lead` as its axis.
+`CALCULATE` **replaces** any filter on the same column, so that filter would cancel the axis value, and every bar would show 73.3%.
+A filter on a different column leaves the axis alone.
+
+**Step 7. One season slicer for both pages.**
+Both pages' slicers must use `dim_tournament[season]`. Click one → **View** tab → **Sync slicers** → in the pane that opens, tick **Sync** for both pages (and **Visible** for both).
+Now choosing 2026 on page 1 also filters page 2.
+
+**Step 8. Try what the new model allows (the payoff).**
+- Page 1: add a **Slicer** with `dim_tournament[tournament]` (Format → Slicer settings → Style **Dropdown**). Pick *Valorant Champions 2025*: 88 maps, attack 48.9%.
+- Page 2: add a **Slicer** with `dim_team[team_name]`. Pick *Paper Rex*: 78.4% of maps won when they get more first kills (102 maps). G2 Esports: 78.5% (107).
+- **Don't use a team slicer on page 1.** See the pitfall below.
+
+**Step 9. Save and commit.** Ctrl + S in Power BI. Then in PowerShell: `git add .`, `git commit -m "Migrate Power BI to star schema"`, `git push`.
+
+### Check against SQL (always)
+| Slicer | Page 1 cards: Maps analysed · Attack win % · Most attack-sided · Most defense-sided | Page 2: leader won · lost · tied · win % |
+|---|---|---|
+| none | 2,859 · 50.0% · Bind 51.3 · Haven 49.3 (2.0 pts spread) | 1,825 · 664 · 235 · 73.3% |
+| 2025 | 1,271 · 49.9% · Bind 52.0 · Sunset 48.1 (3.9 pts) | 789 · 287 · 100 · 73.3% |
+| 2026 | 1,588 · 50.1% · Split 51.1 · Corrode 47.6 (3.5 pts) | 1,036 · 377 · 135 · 73.3% |
+
+Overtime Maps %: 10.9% (all), 11.4% (2025), 10.5% (2026). Haven, Ascent and Sunset tie at 49.3% overall, so the defense card lists all three.
+Column chart by lead (all seasons), % and maps: +1 54.5 (321), +2 63.1 (447), +3 70.7 (317), +4 72.5 (389), +5 82.4 (227),
++6 78.0 (273), +7 88.7 (142), +8 87.3 (142), +9 94.6 (93), +10 83.3 (60).
+The "Change" table is unaffected by the slicer (Corrode −4.2 ... Sunset +2.0).
+
+### Pitfall: a team slicer changes what `Attack Win %` MEANS
+With no team selected it is the map's attack round win rate (both teams' rows included). With one team selected, the measure becomes
+"the share of *that team's* round wins that came on attack", which is a different thing and not a team's attack win rate
+(that would need attack rounds *played*, which we don't have). So `Attack Win %` is a **map-level measure**: use map, tournament and season slicers with it.
+`More FK Win %` works with a team slicer because it's a per-team-map question. Lesson: **the same measure can change meaning when a new filter reaches it.**
+When you add a slicer, re-read your measure and ask what it counts.
+
+### Page 3 (later): agent meta, on `fact_agent_pick`
+```DAX
+Agent Win %  = AVERAGE(fact_agent_pick[won])
+Times Picked = COUNTROWS(fact_agent_pick)
+Pick Rate %  = DIVIDE(COUNTROWS(fact_agent_pick),
+                      CALCULATE(COUNTROWS(fact_agent_pick), ALL(dim_agent[agent_name])) / 5)
+```
+Scatter chart: Values = `dim_agent[agent_name]`, X = `Pick Rate %`, Y = `Agent Win %`. Same logic as section 13, but on the star schema.
+
+### Explain it back (say these out loud without notes)
+1. Why are relationships `many-to-one` with a single filter direction, and which way does the filter flow?
+2. Why do the three fact tables not connect to each other?
+3. What is a role-playing dimension? Why is one of the two `dim_team` relationships inactive?
+4. Why does `Maps Played` use `DISTINCTCOUNT(map_played_id)` and not `COUNTROWS`?
+5. Why would `DISTINCTCOUNT(dim_map[map_name])` give 13 even with 2025 selected?
+6. What does `CALCULATE` do to a filter on the same column, and how did that nearly break the column chart on page 2?
+7. Why does `Attack Win %` mean something different with a team slicer?
+8. What did we gain by moving to the star schema, in one sentence?
+
+---
+
+## 20. dbt (building the star schema as tested models)
+
+### What it is
+dbt ("data build tool") turns SQL `SELECT` files into tables, runs them in the right order, and tests them.
+You write the *what* (a `select`); dbt does the `CREATE TABLE`, the ordering and the checks.
+It does **not** load data, schedule runs or draw dashboards.
+
+### Why do this when `7_star_schema.sql` already works?
+Honest answer: for 60,000 rows it isn't needed. It is here because dbt is how many teams really build and test warehouse tables, and the project now shows it on a model you already understand.
+What dbt adds over one big SQL file:
+- **Dependencies are automatic.** `ref('dim_team')` tells dbt "build dim_team first". You never list the order.
+- **Tests live next to the model** and run with one command (`dbt test`): 67 tests here.
+- **Docs and lineage for free** (`dbt docs generate`): the graph in `docs/dbt_lineage.png`.
+- **Each model is one small file**, so a change touches one file, not a 200-line script.
+
+### Why not the alternatives
+- *Keep only the SQL file:* works, but no tests-as-code, no lineage, order managed by hand.
+- *Python scripts that run SQL:* possible, but you would rebuild ordering, tests and docs yourself.
+- *Airflow or similar:* that is a scheduler, a different job. Not needed here.
+
+### What was built (folder `valorant_dbt/`)
+| File | What it is |
+|---|---|
+| `models/sources.yml` | declares the 3 existing `clean` tables dbt only reads (`maps`, `team_agents`, `player_stats`) |
+| `models/marts/dim_*.sql` (5) | one model per dimension: `dim_tournament`, `dim_match`, `dim_map`, `dim_team`, `dim_agent` |
+| `models/marts/fact_*.sql` (3) | `fact_map_result`, `fact_agent_pick`, `fact_first_kills` |
+| `models/marts/schema.yml` | column tests: `unique`, `not_null`, `relationships` (foreign keys), `accepted_values` |
+| `tests/*.sql` | custom tests: one row per team per map, and the two reconciliations from file 7 (row counts; first-kill leader 1,825 / 664 / 235) |
+
+dbt builds everything into the schema **`dbt_star`**, next to the hand-built **`star`**. Both exist on purpose: `star` is the SQL-by-hand version, `dbt_star` is the dbt version, and `sql/9_compare_dbt_dims.sql` and `sql/10_compare_dbt_facts.sql` prove they hold identical rows (every `differing_rows` = 0).
+
+### The ideas
+1. **`source()`** = a table that already exists and that dbt only reads. **`ref()`** = another dbt model. Using `ref()` is what creates the lineage graph and the build order.
+2. **Materialization `table`**: each model is stored as a real table (`{{ config(materialized='table') }}`). A `view` would store only the query. Tables are right here because Power BI reads them often and the data is small.
+3. **Surrogate keys with `row_number()`.** File 7 let the database number rows (`IDENTITY`). In dbt a model is just a select, so `row_number() over (order by ...)` creates the key. Ordering by the natural columns makes the numbering repeatable.
+4. **Tests replace constraints.** A `relationships` test does what a `REFERENCES` foreign key did in file 7: every fact key must exist in its dimension. The difference: dbt tests *report* a failure after the build, the database constraint *refuses* the row. Both are valid; say which you used.
+5. **A test is a query that should return zero rows.** The custom tests in `tests/` are plain selects that return rows only when something is wrong.
+6. **`profiles.yml` stays outside the repo** (`C:\Users\<you>\.dbt\`) because it holds the database password.
+
+### Commands
+```powershell
+cd valorant_dbt
+dbt debug          # checks the connection and config
+dbt run            # builds the 8 tables in dbt_star
+dbt test           # runs the 67 tests
+dbt docs generate  # builds the docs site
+dbt docs serve --port 8099   # opens it at http://localhost:8099 (port 8080 is blocked on some Windows PCs)
+```
+`.\scripts\run_pipeline.ps1` now runs `dbt run` and `dbt test` after the SQL files (skip with `-SkipDbt`).
+
+### Honest limits (say these in an interview)
+- dbt did not make the project faster or the data bigger. The point is tested, documented, repeatable models.
+- The hand-built `star` schema and `dbt_star` hold the same data. Power BI still points at `star`; switching it to `dbt_star` is a later step.
+- I did not use a staging layer, incremental models, snapshots or packages such as `dbt_utils`. The project has one small source and no need for them.
+
+### Explain it back (say these out loud without notes)
+1. What is the difference between `source()` and `ref()`, and what does `ref()` give you besides a table name?
+2. Why is each model a `select` with no `CREATE TABLE`?
+3. Why `table` and not `view` for these models?
+4. How does a `relationships` test differ from a foreign key constraint?
+5. How did you prove the dbt tables equal the hand-built ones?
+6. What does dbt *not* do?
+7. Why is `profiles.yml` not in the repo?
+8. If a test fails, what do you do?  (Look at the failing rows: `dbt test --store-failures`, or run the test's query yourself.)
+
+### Retype from memory (practice)
+`dim_map.sql`: a `config`, a `row_number() over (order by map)` for the key, and a `select distinct map from {{ source('clean', 'maps') }}`.
