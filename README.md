@@ -23,6 +23,7 @@ Kaggle CSVs ──▶ PostgreSQL: raw (as-is) ──▶ clean (7 data fixes) ─
 | `sql/2_load_data_docker.sql` | same load, with paths that work inside the Docker container |
 | `docker-compose.yml` | runs PostgreSQL 16 in Docker (port 5433) |
 | `scripts/run_pipeline.ps1` | one command that runs the whole SQL pipeline in Docker |
+| `scripts/load_data.py` | Python loader (pandas + SQLAlchemy) with row checks; alternative to the `\copy` step |
 | `sql/3_check_data.sql` | row-count checks and first look at the data |
 | `sql/4_clean_data.sql` | fixes 7 data-quality problems and builds the clean tables |
 | `sql/5_answer_questions.sql` | warm-up queries and the 3 project questions |
@@ -42,12 +43,15 @@ Full details: [`docs/LEARNING_LOG.md`](docs/LEARNING_LOG.md) · Step-by-step exp
 4. In PowerShell, from the project folder: `.\scripts\run_pipeline.ps1`
 5. Connect pgAdmin or Power BI to `localhost`, port **5433**, database `valorant`.
 
+Optional: load the data with Python instead of `\copy`: `pip install -r requirements.txt`, then `.\scripts\run_pipeline.ps1 -PythonLoader`.
+
 (Without Docker: create a PostgreSQL database and run the files in `sql/` in order, using `2_load_data.sql` in psql.)
 
 ## Roadmap
 - [x] Phase 1: CSV → PostgreSQL → SQL analysis
 - [x] Power BI dashboard (v1; redesign in progress)
 - [x] Docker for the database
+- [x] Python loader
 - [ ] Phase 1b: star schema and window functions
 - [ ] Phase 2: Python + API ingestion
 - [ ] Phase 3: AWS S3 data lake

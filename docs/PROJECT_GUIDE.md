@@ -743,3 +743,88 @@ Same numbers as the local run = the Docker pipeline is correct.
 3. Why do we use port 5433 instead of 5432?
 4. Why did the load file need different paths?
 5. What does the healthcheck do, and why does the script wait for it?
+
+---
+
+## 17. Python loader (`scripts/load_data.py`)
+
+### What it is
+A ~100-line Python script that does the same job as `sql/2_load_data_docker.sql`: read the 6 CSV files and put them into the 3 raw tables.
+The difference is that it's **Python**, so it can check its own work, give clear errors, and be reused by later phases (an API loader, tests, CI).
+
+### Why Python and not just `\copy`?
+| | `\copy` (SQL file) | Python script |
+|---|---|---|
+| Speed | Fast (about 3 seconds) | Slower (about 45 seconds for 120k rows). That's fine for this size. |
+| Checks | None built in | Compares rows read vs rows loaded, per file |
+| All-or-nothing | Stops at the first error, but earlier files stay loaded | One transaction: any error rolls everything back |
+| Needs psql | Yes | No, just Python |
+| Reusable later | No | Yes: the same pattern loads API data, runs in CI, etc. |
+
+Honest note: for 120k rows `\copy` is simpler and faster. We keep both on purpose: the SQL file is the fast baseline,
+and the Python script is where you learn ingestion. The two are proven to give **byte-identical tables** (see "How it was checked").
+
+### The tools
+| Tool | What it is | Why |
+|---|---|---|
+| **pandas** | Python's table library. `pd.read_csv` loads a CSV into a **DataFrame** (a table in memory). | The standard tool for reading and reshaping data in Python. |
+| **SQLAlchemy** | A library that connects Python to databases and builds connections safely. | Works with many databases, so the same code later works for Snowflake. |
+| **psycopg2** | The driver that actually talks to PostgreSQL. SQLAlchemy uses it underneath. | Needed by SQLAlchemy for Postgres. |
+| **python-dotenv** | Reads your `.env` file into settings. | Keeps the password out of the code and out of GitHub. |
+
+### One-time setup (PowerShell, in the project folder)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+- A **virtual environment** (`.venv`) is a private folder of Python packages for this project only. It stops projects from
+  breaking each other's package versions. It's git-ignored; `requirements.txt` is what lets anyone rebuild it.
+- If `Activate.ps1` is blocked: `Set-ExecutionPolicy -Scope Process Bypass`, then try again.
+- Prompt shows `(.venv)` when it's active.
+
+### Run it
+```powershell
+docker compose up -d            # the database must be running
+python scripts/load_data.py
+```
+Expected output: one line per file (`read N loaded N OK`), then `Totals: map_scores 2865, player_stats 119421, team_agents 5704`.
+Then run `3_check_data.sql` and `4_clean_data.sql` as before, or run everything with `.\scripts\run_pipeline.ps1 -PythonLoader`.
+
+### How the script works, piece by piece
+1. **`setting()`**: reads a setting from the environment (python-dotenv put your `.env` there). Missing → clear message, not a crash.
+2. **`make_engine()`**: builds the database address. `URL.create(...)` handles special characters in passwords (`@`, `#`),
+   which break if you glue a connection string together by hand.
+3. **`table_columns()`**: asks the database for the column names of the raw table (`information_schema.columns`).
+   The database is the single source of truth, so the script never has its own copy of the names.
+4. **`read_csv()`**:
+   - `dtype=str` keeps every value as text, matching the raw tables. Without it pandas guesses types and turns `'4.0'` or a `'%'` value into something else,
+     which would quietly break the clean layer's logic.
+   - `keep_default_na=False` stops pandas from turning real text such as "NA" into "missing".
+   - The CSV headers are the original hard names; the raw tables use our simple names. Both are in the same **order**,
+     so it renames by position. (`\copy` ignored the header names the same way.)
+   - Empty cells become `NULL` (`replace({"": None})`), same as `\copy` in CSV mode.
+5. **`with engine.begin() as conn:`**: one **transaction**. Everything inside either commits together at the end, or rolls back together on any error.
+6. **`TRUNCATE`** first, so running twice doesn't load twice (**idempotent**, same reason as file 2).
+7. **`df.to_sql(..., if_exists="append", method="multi", chunksize=2000)`**: pandas writes the DataFrame into the table, 2,000 rows per INSERT
+   (much faster than one row at a time).
+8. **Row check:** count before and after the load; if `loaded != read`, raise an error. This catches silent data loss.
+
+### How it was checked
+- Loaded all 6 files; row counts matched exactly (2,865 / 119,421 / 5,704).
+- Computed an **md5 fingerprint** of every row of every table after the `\copy` load and after the Python load.
+  The fingerprints were **identical**, so Python loads the same data as `\copy`, value for value, NULL for NULL.
+- Failure test: pointed the script at a folder with only one of the six files. It stopped with `FileNotFoundError`,
+  and the tables were **unchanged afterwards** (the rollback worked).
+
+### Explain it back (say these out loud without notes)
+1. Why `dtype=str`? What would go wrong without it?
+2. What's a transaction, and what happened to the tables when a file was missing?
+3. Why does the script ask the database for column names instead of listing them itself?
+4. Why does the script load slower than `\copy`, and why is that acceptable here?
+5. What's a virtual environment, and what is `requirements.txt` for?
+6. Why is the password in `.env` and not in the script?
+
+### Retype from memory (practice)
+Close the file and write, in a scratch file, the 5 lines that read a CSV as text, rename its columns and write it into a table.
+Then compare with `read_csv()` and the `to_sql` call. Only the idea matters, not the exact syntax.

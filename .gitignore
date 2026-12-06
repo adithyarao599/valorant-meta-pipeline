@@ -15,3 +15,8 @@ Thumbs.db
 
 # Secrets: never commit. Copy .env.example to .env locally.
 .env
+
+# Python
+.venv/
+__pycache__/
+*.pyc

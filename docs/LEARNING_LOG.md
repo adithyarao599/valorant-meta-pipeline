@@ -250,6 +250,35 @@ The "most defense-sided" card was skipped on purpose: Haven, Ascent and Sunset t
 | Password change in `.env` has no effect | The database was created with the old password. `docker compose down -v` and start again (this wipes the data). |
 | `.env` missing | `Copy-Item .env.example .env`, then edit. |
 
+### ✅ Milestone: Docker pipeline ran clean on the first try
+- `run_pipeline.ps1` pulled postgres:16, created the volume and ran files 1, 2 (docker), 3, 4 and 6 with no errors.
+- Every count matched: raw 2865 / 119421 / 5704, clean 2860 / 28600 / 28520 / 2724, first-kill outcomes 1825 / 664 / 235.
+
+### 🧭 D7. When to commit
+- Commit after each **complete, working unit** (a finished step, or one fixed issue), with a message that says what it does.
+  `commit` saves locally, `push` sends to GitHub. Check `git status` first so no `.env`, data or passwords go in.
+
+### 🔧 C9. Python loader added (`scripts/load_data.py`, `requirements.txt`)
+- **What:** pandas + SQLAlchemy + psycopg2 + python-dotenv load the 6 CSVs into the raw tables, in one transaction, with a rows-read vs rows-loaded check.
+- **Why:** first Python step; gives checks and clear errors, and the same pattern is reused by later phases.
+- **Why not replace `\copy`:** `\copy` is faster (~3 s vs ~45 s) and simpler for 120k rows, so both are kept. See PROJECT_GUIDE section 17.
+- **Design choices:** `dtype=str` (no type guessing: the clean layer does the typing), rename by column position (CSV headers are the original hard names),
+  `''` → NULL like `\copy`, column names read from the database, settings from `.env`.
+- **`run_pipeline.ps1`** got a `-PythonLoader` switch that swaps step 2 for the Python script.
+- **Tested before delivery** on the real data: counts correct, an md5 fingerprint of every row in all 3 tables was **identical** to the `\copy` load,
+  and a missing file rolled the load back leaving the tables unchanged. Not run yet on Windows, so expect small setup issues; log them below.
+
+### 🔎 Things that commonly go wrong with the Python setup on Windows
+| Symptom | Likely cause and fix |
+|---|---|
+| `python` not recognized | Python isn't on PATH. Reinstall and tick "Add python.exe to PATH", or try `py` instead of `python`. |
+| `Activate.ps1 cannot be loaded` | `Set-ExecutionPolicy -Scope Process Bypass`, then activate again. |
+| `ModuleNotFoundError: No module named 'pandas'` | The venv isn't active (no `(.venv)` in the prompt), or `pip install -r requirements.txt` wasn't run. |
+| `psycopg2.OperationalError: connection refused` | The container isn't running (`docker compose up -d`), or the port in `.env` is wrong (5433). |
+| `password authentication failed` | The password in `.env` differs from the one the database was created with. `docker compose down -v` and start again (wipes data). |
+| `Missing setting POSTGRES_USER` | There's no `.env` in the project folder. `Copy-Item .env.example .env`. |
+| `relation "raw.map_scores" does not exist` | Run `1_create_tables.sql` first (the pipeline script does it). |
+
 ---
 
 ## 🔍 Data-quality problems found (and how each was handled)
