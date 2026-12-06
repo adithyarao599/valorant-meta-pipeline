@@ -1,0 +1,56 @@
+version: 2
+
+models:
+  - name: dim_tournament
+    description: One row per tournament (30 rows).
+    columns:
+      - name: tournament_key
+        tests: [unique, not_null]
+      - name: tournament
+        tests: [unique, not_null]
+      - name: season
+        tests: [not_null]
+
+  - name: dim_match
+    description: One row per match (1,120 rows).
+    columns:
+      - name: match_key
+        tests: [unique, not_null]
+      - name: tournament_key
+        description: Foreign key to dim_tournament.
+        tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_tournament')
+                field: tournament_key
+      - name: stage
+        tests: [not_null]
+      - name: phase
+        tests: [not_null]
+      - name: match_name
+        tests: [not_null]
+
+  - name: dim_map
+    description: One row per Valorant map (13 rows).
+    columns:
+      - name: map_key
+        tests: [unique, not_null]
+      - name: map_name
+        tests: [unique, not_null]
+
+  - name: dim_team
+    description: One row per team (67 rows). Used twice by the facts (team and opponent).
+    columns:
+      - name: team_key
+        tests: [unique, not_null]
+      - name: team_name
+        tests: [unique, not_null]
+
+  - name: dim_agent
+    description: One row per agent (29 rows).
+    columns:
+      - name: agent_key
+        tests: [unique, not_null]
+      - name: agent_name
+        tests: [unique, not_null]

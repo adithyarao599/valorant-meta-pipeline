@@ -1,0 +1,13 @@
+version: 2
+
+# Sources = tables that already exist in the database and that dbt only READS.
+# dbt does not create these; our SQL pipeline (files 1-4) does.
+sources:
+  - name: clean
+    schema: clean
+    description: Cleaned VCT tables built by sql/4_clean_data.sql
+    tables:
+      - name: maps
+        description: One row per map played (13 distinct maps, 2,860 map rows)
+      - name: team_agents
+        description: Agent picks per team per map
