@@ -12,3 +12,6 @@ organize_project.ps1
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Secrets: never commit. Copy .env.example to .env locally.
+.env

@@ -1,0 +1,30 @@
+# Runs PostgreSQL 16 in a container, so anyone can reproduce the database with one command.
+# Start:  docker compose up -d        Stop:  docker compose down
+# Wipe the database completely:  docker compose down -v
+services:
+  db:
+    image: postgres:16
+    container_name: valorant_db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # host:container. 5433 on YOUR laptop -> 5432 inside the container,
+      # so it doesn't clash with a Postgres already installed on Windows (5432).
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      # Named volume: the database files live here, so data survives restarts.
+      - pgdata:/var/lib/postgresql/data
+      # Your CSVs and SQL files, visible inside the container (read-only: the container can't change them).
+      - ./data:/data:ro
+      - ./sql:/sql:ro
+    healthcheck:
+      # "Is Postgres ready to accept connections?"
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

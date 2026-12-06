@@ -1,0 +1,27 @@
+{
+  "name": "Valorant Meta Dark",
+  "dataColors": ["#E07B39", "#5B78E5", "#9AA0A6", "#F2A93B", "#2BB3A3", "#9B6BD3", "#C9CDD3", "#6B7280"],
+  "background": "#262626",
+  "foreground": "#F2F2F2",
+  "tableAccent": "#E07B39",
+  "textClasses": {
+    "callout": { "fontSize": 26, "fontFace": "Segoe UI Semibold", "color": "#F2F2F2" },
+    "title":   { "fontSize": 12, "fontFace": "Segoe UI Semibold", "color": "#F2F2F2" },
+    "header":  { "fontSize": 12, "fontFace": "Segoe UI Semibold", "color": "#F2F2F2" },
+    "label":   { "fontSize": 10, "fontFace": "Segoe UI", "color": "#A6A6A6" }
+  },
+  "visualStyles": {
+    "*": {
+      "*": {
+        "background": [{ "show": true, "color": { "solid": { "color": "#262626" } }, "transparency": 0 }],
+        "border": [{ "show": true, "color": { "solid": { "color": "#3A3A3A" } }, "radius": 8 }],
+        "title": [{ "show": true, "fontColor": { "solid": { "color": "#F2F2F2" } }, "fontSize": 12 }]
+      }
+    },
+    "page": {
+      "*": {
+        "background": [{ "color": { "solid": { "color": "#1A1A1A" } }, "transparency": 0 }]
+      }
+    }
+  }
+}

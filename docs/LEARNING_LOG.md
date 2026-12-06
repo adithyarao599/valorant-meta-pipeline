@@ -161,6 +161,95 @@ and analysis queries with window functions, `FILTER`, `LATERAL` and self-joins.
 ### ✅ Milestone: dashboard page 1 (Attack vs Defense) done
 - 13 maps, Bind 51.3% (most attack-sided) → Haven/Ascent/Sunset 49.3%. Matches SQL Q1 exactly.
 
+### ✅ Milestone: dashboard v1 committed
+- Commit `Dashboard v1: pages 1 and 2 (basic layout)` pushed to `main`, so GitHub keeps the "before" version of the dashboard.
+
+## Saturday, 5 Dec 2026 (night): making the dashboard professional
+
+### 🧭 D5. Redesign instead of adding more charts
+- **Problem:** pages 1 and 2 worked but "looked like a trial run" next to professional dashboards.
+- **Decision:** first saw 2 mockups (one per page) built with the real numbers, then rebuilt page by page.
+- **What changes:** a theme file, a header, a page navigator, a KPI row, one main chart per page, a key-insight box and footnotes.
+- **Why not more visuals:** professional dashboards have 2–3 visuals per page, each answering one question. More charts = more noise.
+- **Page 2 plan:** the donut becomes a single stacked bar (people compare bar lengths more accurately than slices of a circle),
+  and the column chart gets a 50% reference line.
+
+### 🔧 C4. Theme file added: `powerbi/valorant_theme.json`
+- Imported with View → Themes → Browse for themes.
+- **Why:** colors, fonts, card borders and page background set once, for every page, and versioned in Git.
+- Same colors as before: attack `#E8553E`, defense `#3B7DDD`.
+
+### 🔧 C5. Page 1 chart changed: zoomed axis → "difference from 50%"
+- **Before:** Attack Win % on an axis zoomed to 45–55% (see I10).
+- **After:** new measure `Diff vs 50% = [Attack Win %] - 0.5` → a diverging bar chart centered on 0.
+- **Why:** no hidden axis zoom to explain. Left = defense-sided, right = attack-sided, and the bar length *is* the imbalance.
+
+### 🔧 C6. Page 1 gets a 2025 → 2026 change table
+- Measures `Attack Win % 2025/2026` use `CALCULATE(..., maps[season] = 2025)`, which overrides the slicer,
+  so the table shows both seasons whatever the slicer says.
+- Maps played in only one season (Breeze, Summit, Icebox) have a blank change and are filtered out.
+- **Finding:** Corrode moved 4.2 pts towards defense (51.8% → 47.6%), the biggest shift. Haven and Sunset moved ~2 pts towards attack.
+
+### 🔎 Note: why "Top Attack Map" needs TOPN
+A card shows one value, but "which map has the highest %" is a question about a list.
+`ADDCOLUMNS(VALUES(maps[map]), ...)` builds the list, `TOPN(1, ...)` keeps the winner, `MAXX` returns its name.
+The "most defense-sided" card was skipped on purpose: Haven, Ascent and Sunset tie at 49.3%, and a card would show only one of them.
+
+### 🐞 I12. Theme file "didn't work"
+- **What happened:** after importing `valorant_theme.json` the page didn't look like the mockup, so a dark background was set by hand instead.
+- **Likely causes:** (1) the first theme was a *light* theme, while the mockup is dark; (2) a theme never overrides formatting
+  already set by hand on a visual. You have to use **Reset to default** in the Format pane to let the theme take over.
+- **Change:** added `powerbi/valorant_theme_dark.json` with the mockup's colors (page `#1A1A1A`, cards `#262626`, text `#F2F2F2`).
+- **Lesson:** apply the theme *first*, then build visuals. If an import shows an error, the message names the bad property.
+
+### 🐞 I13. KPI cards showed no numbers (only the overtime one did)
+- **Cause 1:** the card values were there but **dark text on a dark background** (Power BI's default callout color is near-black).
+  The titles were visible only because they had been colored white by hand.
+- **Cause 2:** the "Overtime Maps %" visual was a **column chart**, not a card, so it showed a bar instead of a number.
+- **Fix:** Format → Callout value → font color `#F2F2F2` (or the dark theme, which sets it for every card),
+  and change the overtime visual's type to Card (new).
+- **Lesson:** when a visual looks empty, first check whether it's a color problem: hover over it (the tooltip shows the value)
+  or select it and look at the Format pane.
+
+### 🔧 C7. Page 1 rebuilt to match the dark mockup exactly
+- KPIs changed to: Maps analysed (2,859) · Most attack-sided (51.3%, Bind) · Most defense-sided (49.3%, Ascent/Haven/Sunset) · Spread (2.0 pts).
+  The overtime KPI was dropped to match the mockup.
+- `Maps Analysed` excludes the map with no side data, so the card and the footnote agree (2,859, not 2,860).
+- New measures `Most Defense Maps` (CONCATENATEX, so the 3-way tie shows every map), `Spread Pts`, `Move Text`, `Abs Change` and reference-label texts.
+- Biggest-moves table uses a **Top N = 5 by Abs Change** filter.
+- Colors updated to the mockup's orange `#E07B39` and blue `#5B78E5`.
+- Full steps are in PROJECT_GUIDE section 15.
+
+## Sunday, 6 Dec 2026: next phase, Docker
+
+### 🧭 D6. Only learn tools I can defend in an interview
+- **Rule I set:** a tool goes on the resume only if I can explain it and rebuild a small version of it without notes.
+- **Plan:** Docker (light) → Python loader → star schema + window functions are the core.
+  dbt is a stretch, only after star schema is solid. GitHub Actions and AWS/Snowflake are skipped for now.
+- **Why:** it is easy to have AI generate ten tools and be unable to explain three. Fewer tools, each understood, is more convincing.
+- **Habit:** read all generated code, retype the key part from memory, and answer the "explain it back" questions in the guide.
+
+### 🔧 C8. Database now runs in Docker (PostgreSQL 16, port 5433)
+- **Added:** `docker-compose.yml`, `.env.example`, `sql/2_load_data_docker.sql`, `scripts/run_pipeline.ps1`. `.env` added to `.gitignore`.
+- **Why Docker:** anyone can rebuild the database from the repo with one command. See PROJECT_GUIDE section 16.
+- **Why port 5433:** Windows Postgres already uses 5432.
+- **Why a separate load file:** `\copy` reads paths from where psql runs. Inside the container, the project data is at `/data`, not `D:/...`.
+- **Original files unchanged:** the local (non-Docker) way still works.
+- **Tested before delivery:** the SQL files were run end to end on real data with container-style paths, and every count matched
+  (raw 2865 / 119421 / 5704, clean 2860 / 28600 / 28520 / 2724).
+  The Docker setup itself was not run, because Docker is not available where it was written. Expect to fix small setup issues and log them below.
+
+### 🔎 Things that commonly go wrong with Docker on Windows (check here first)
+| Symptom | Likely cause and fix |
+|---|---|
+| `docker: command not found` / daemon error | Docker Desktop isn't running. Start it and wait for "Engine running". |
+| WSL 2 error on first start | Docker Desktop needs WSL 2. Run `wsl --install` in an admin PowerShell, then restart. |
+| `port is already allocated` | Something uses 5433. Change `POSTGRES_PORT` in `.env`. |
+| `/data/...: No such file or directory` | The `data/` folder isn't in the project folder, or Docker can't see drive D:. Docker Desktop → Settings → Resources → File sharing. |
+| Script blocked: "running scripts is disabled" | PowerShell policy. Run `Set-ExecutionPolicy -Scope Process Bypass`, then the script. |
+| Password change in `.env` has no effect | The database was created with the old password. `docker compose down -v` and start again (this wipes the data). |
+| `.env` missing | `Copy-Item .env.example .env`, then edit. |
+
 ---
 
 ## 🔍 Data-quality problems found (and how each was handled)

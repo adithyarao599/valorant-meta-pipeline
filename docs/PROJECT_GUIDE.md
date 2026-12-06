@@ -392,3 +392,354 @@ Format all % measures as Percentage (Measure tools → Format → %), 1 decimal.
 
 Why filter the lead to 1–10: above 10, very few maps exist (32 maps at +11, fewer after), so those percentages jump around.
 Small samples give unreliable percentages, a key analyst habit to mention.
+
+---
+
+## 14. Professional redesign (page 1: Attack vs Defense)
+
+Version 1 of the dashboard was committed first (`Dashboard v1: pages 1 and 2 (basic layout)`), so GitHub shows the before and after.
+
+### What makes a dashboard look "professional"
+None of it needs advanced Power BI. It's habits:
+1. **One look everywhere:** a theme file sets colors, fonts, card style and page background once.
+2. **A header:** title, one line about the data, and the filter (season) in a fixed place.
+3. **Headline numbers first:** a row of 4 KPI cards before any chart.
+4. **One clear main chart:** bars that show *distance from 50%*, not raw % on a zoomed axis.
+5. **A written takeaway and honest footnotes:** what to notice, and what was excluded.
+6. **Alignment:** everything on a grid, same gaps everywhere.
+
+### Step 1: import the theme
+View → Themes → **Browse for themes** → `powerbi/valorant_theme.json`.
+- **What it is:** a JSON file with colors and default formatting. Power BI applies it to every visual.
+- **Why a file and not formatting by hand:** one change updates every page, and it's saved in Git like code.
+- What ours sets: attack red-orange `#E8553E`, defense blue `#3B7DDD`, light grey page `#F5F6F8`,
+  white visuals with a thin border and rounded corners, Segoe UI font.
+
+### Step 2: canvas and grid
+- Click an empty spot on the canvas → Format → Canvas settings → **16:9 (1280 × 720)**.
+- View → tick **Gridlines** and **Snap to grid**.
+- Position every visual with Format → General → Properties → **Size and position** (type the numbers; don't drag by eye).
+
+### Page 1 layout (x, y, width, height in pixels)
+| Element | x | y | w | h |
+|---|---|---|---|---|
+| Header band (rectangle, fill `#1F2329`, no border) | 0 | 0 | 1280 | 72 |
+| Title text box (white, 20 pt, bold) | 24 | 8 | 760 | 34 |
+| Subtitle text box (light grey `#C9CDD3`, 11 pt) | 24 | 40 | 760 | 26 |
+| Season slicer (tile style) | 1000 | 16 | 256 | 40 |
+| Page navigator | 24 | 84 | 420 | 32 |
+| KPI card 1–4 | 24 / 336 / 648 / 960 | 128 | 296 | 96 |
+| Main chart (difference from 50%) | 24 | 240 | 800 | 400 |
+| Season change table | 840 | 240 | 416 | 260 |
+| Key insight text box | 840 | 512 | 416 | 128 |
+| Footnote text box (9 pt, grey) | 24 | 652 | 1232 | 52 |
+
+Rule used: 24 px outside margin, 16 px gap between visuals. Same gaps everywhere = looks designed.
+
+### Step 3: new measures (all on the `maps` table)
+```DAX
+Maps Played = COUNTROWS(maps)
+
+Rounds Played =
+SUM(maps[team_a_attack]) + SUM(maps[team_b_attack]) + SUM(maps[team_a_defense]) + SUM(maps[team_b_defense])
+
+Overtime Maps % =
+DIVIDE(
+    COUNTROWS(FILTER(maps, maps[team_a_overtime] + maps[team_b_overtime] > 0)),
+    COUNTROWS(maps)
+)
+
+Top Attack Map =
+VAR per_map = ADDCOLUMNS(VALUES(maps[map]), "win", [Attack Win %])
+RETURN MAXX(TOPN(1, per_map, [win], DESC), maps[map])
+
+Top Attack Map Win % = MAXX(VALUES(maps[map]), [Attack Win %])
+
+Diff vs 50% = [Attack Win %] - 0.5
+
+Attack Win % 2025 = CALCULATE([Attack Win %], maps[season] = 2025)
+Attack Win % 2026 = CALCULATE([Attack Win %], maps[season] = 2026)
+
+Change 25 to 26 =
+IF(
+    NOT ISBLANK([Attack Win % 2025]) && NOT ISBLANK([Attack Win % 2026]),
+    [Attack Win % 2026] - [Attack Win % 2025]
+)
+
+Change Color = IF([Change 25 to 26] >= 0, "#E8553E", "#3B7DDD")
+```
+What the new pieces mean:
+- `FILTER(table, condition)` returns only the rows that match. Needed here because the condition adds two columns together.
+- `VALUES(maps[map])` = the list of maps currently visible. `ADDCOLUMNS` gives each one its attack win %.
+  `TOPN(1, ..., DESC)` keeps the highest, and `MAXX` pulls out its name. (A card can only show one value, so the measure has to pick one.)
+- `VAR ... RETURN` = save a step under a name, then use it. It makes long DAX readable.
+- `Diff vs 50%`: 51.3% becomes +1.3%. Bars now grow left (defense) or right (attack) from a zero line,
+  so no zoomed axis is needed. That's a **diverging bar chart**.
+- `CALCULATE([Attack Win %], maps[season] = 2025)` **replaces** any season filter. So even when the slicer says 2026,
+  this measure still shows 2025. That's why the change table works no matter what the slicer says.
+- `Change 25 to 26` is blank when a map was played in only one season (Breeze, Summit: 2026 only; Icebox: 2025 only),
+  so those maps drop out of the change table instead of showing a fake change.
+
+Formats (Measure tools → Format):
+- `Maps Played`, `Rounds Played`: whole number with thousands separator.
+- `Overtime Maps %`, `Top Attack Map Win %`: Percentage, 1 decimal.
+- `Diff vs 50%`, `Change 25 to 26`: Custom format `+0.0%;-0.0%;0.0%` (shows the + sign).
+
+### Step 4: build the visuals
+1. **Header:** Insert → Shapes → Rectangle (fill `#1F2329`, border off). Insert → Text box for the title
+   `Attack vs Defense: which maps favor which side?` and the subtitle
+   `VCT pro matches · 2025–2026 seasons · 2,860 maps · regulation rounds only`.
+2. **Season slicer:** Slicer with `maps[season]` → Format → Slicer settings → Style **Tile**; turn off the slicer header.
+   (Newer Power BI versions also have a **Button slicer** visual; either is fine.)
+3. **Page navigator:** first rename the pages (double-click a page tab): `Attack vs Defense`, `First Kills`.
+   Then Insert → Buttons → **Navigator → Page navigator**. It creates one button per page and updates automatically when page 3 is added.
+   In Power BI Desktop, Ctrl + click a button to use it.
+4. **KPI cards:** use **Card (new)** (just "Card" in the newest versions), one measure each, title on, category label off:
+   | Card | Measure | Expected (both seasons) |
+   |---|---|---|
+   | Maps analysed | `Maps Played` | 2,860 |
+   | Attack win % (all maps) | `Attack Win %` | 50.0% |
+   | Most attack-sided map | `Top Attack Map` (+ `Top Attack Map Win %` as a second value or reference label) | Bind · 51.3% |
+   | Maps that went to overtime | `Overtime Maps %` | 10.9% |
+5. **Main chart:** copy the old bar chart, or start a new **Clustered bar chart**:
+   Y-axis `map`, X-axis `Diff vs 50%`. Sort by `Diff vs 50%` descending (… → Sort axis).
+   Bars → Colors → fx → Field value → `Attack Bar Color` (the measure from section 13 still works).
+   Remove the old 45–55% axis zoom (set min/max back to Auto). Data labels on. Gridlines off.
+   Title: `Attack win % minus 50%  (right = attack-sided, left = defense-sided)`.
+6. **Season change table:** **Table** visual with `map`, `Attack Win % 2025`, `Attack Win % 2026`, `Change 25 to 26`.
+   - Filters pane → `Change 25 to 26` → **is not blank**.
+   - Sort by `Change 25 to 26` ascending (biggest drop first).
+   - Cell elements → `Change 25 to 26` → Font color → fx → Field value → `Change Color`.
+   - Rename columns in the visual (double-click the field in the Columns well): `Map`, `2025`, `2026`, `Change`.
+   - Title: `How each map moved from 2025 to 2026`.
+7. **Key insight text box:**
+   *Overall, attack and defense are almost perfectly balanced (50.0%). Bind leans most to attack (+1.3 pts);
+   Haven, Ascent and Sunset lean to defense (−0.7). The bigger story is change: Corrode swung 4.2 pts towards defense
+   from 2025 to 2026, while Haven and Sunset moved about 2 pts towards attack.*
+8. **Footnote text box:**
+   *Attack/defense win % uses regulation rounds only (overtime rounds have no fixed side split). One map with missing side data
+   (Team Liquid vs Karmine Corp, Split) adds 0 rounds. Showmatches removed. Source: Kaggle "Valorant Champion Tour 2021–2026 Data" (VLR.gg).*
+
+### Step 5: check against SQL (always)
+| Check | Expected |
+|---|---|
+| Season slicer empty | 2,860 maps · 50.0% · Bind 51.3% · 10.9% |
+| Slicer = 2025 | 1,272 maps · attack 49.9% · Bind tops at 52.0% |
+| Slicer = 2026 | 1,588 maps · attack 50.1% |
+| Change table (any slicer) | Corrode −4.2%, Pearl −2.4%, Bind −1.5%, …, Sunset +2.0%, Haven +1.9% |
+| Main chart | Bind +1.3% at the top · Haven / Ascent / Sunset −0.7% at the bottom |
+
+Season values per map (for checking the change table):
+Abyss 48.9 → 50.1 · Ascent 48.7 → 50.0 · Bind 52.0 → 50.5 · Corrode 51.8 → 47.6 · Fracture 48.9 → 50.4 ·
+Haven 48.2 → 50.1 · Lotus 50.7 → 50.5 · Pearl 51.0 → 48.6 · Split 50.3 → 51.1 · Sunset 48.1 → 50.1.
+
+Small differences (±0.1) in the change column are rounding: Power BI subtracts the unrounded values.
+
+---
+
+## 15. Page 1, dark version (matching the mockup exactly)
+
+Goal: rebuild page 1 to look like the dark mockup: title + subtitle, season pills, text tabs, 4 KPI cards with a colored
+value and a small line under it, a diverging bar chart, a "Biggest moves" table, an insight box with an orange bar, and a source line.
+
+### Colors used (write them down; reuse them everywhere)
+| Use | Hex |
+|---|---|
+| Page background | `#1A1A1A` |
+| Visual (card) background | `#262626` |
+| Borders, table lines | `#3A3A3A` |
+| Main text | `#F2F2F2` |
+| Secondary text (subtitles, footnote) | `#A6A6A6` |
+| Attack (orange) | `#E07B39` |
+| Defense (blue) | `#5B78E5` |
+
+### Theme: `powerbi/valorant_theme_dark.json`
+View → Themes → Browse for themes. Two things to know:
+- **A theme does not override formatting you already set by hand on a visual.** Visuals formatted manually keep their colors.
+  To let the theme take over: select the visual → Format pane → (top-right ⋯ or bottom of each section) **Reset to default**.
+- If Power BI shows an error when importing, the message names the bad property. Note it in the learning log.
+
+### New measures (on `maps`)
+```DAX
+Maps Analysed =
+COUNTROWS(FILTER(maps, maps[team_a_attack] + maps[team_b_attack] + maps[team_a_defense] + maps[team_b_defense] > 0))
+
+Map Pool Text = DISTINCTCOUNT(maps[map]) & " map pool"
+
+Low Attack Map Win % = MINX(VALUES(maps[map]), [Attack Win %])
+
+Most Defense Maps =
+VAR per_map = ADDCOLUMNS(VALUES(maps[map]), "win", ROUND([Attack Win %], 3))
+VAR low = MINX(per_map, [win])
+RETURN CONCATENATEX(FILTER(per_map, [win] = low), maps[map], ", ", maps[map], ASC)
+
+Spread Pts = ([Top Attack Map Win %] - [Low Attack Map Win %]) * 100
+
+Balance Text = IF([Spread Pts] <= 3, "very balanced pool", "some maps lean hard")
+
+Move Text =
+FORMAT([Attack Win % 2025] * 100, "0.0") & " → " & FORMAT([Attack Win % 2026] * 100, "0.0")
+
+Change Pts = [Change 25 to 26] * 100
+
+Abs Change = ABS([Change 25 to 26])
+```
+Update the two color measures to the mockup colors:
+```DAX
+Attack Bar Color = IF([Attack Win %] >= 0.5, "#E07B39", "#5B78E5")
+Change Color     = IF([Change 25 to 26] >= 0, "#E07B39", "#5B78E5")
+```
+Why these work:
+- `Maps Analysed` leaves out the one map with no side data (Team Liquid vs Karmine Corp), so the card says 2,859, matching the footnote.
+- `Most Defense Maps`: Haven 49.26%, Sunset 49.29%, Ascent 49.33% are only equal **after rounding**.
+  `ROUND(..., 3)` makes them tie, then `CONCATENATEX` joins every map at the lowest value into one text: `Ascent, Haven, Sunset`.
+- `&` joins text in DAX. `FORMAT(number, "0.0")` turns a number into text with 1 decimal.
+
+Formats: `Maps Analysed` whole number with separator · `Low Attack Map Win %` Percentage 1 decimal ·
+`Spread Pts` custom `0.0" pts"` · `Change Pts` custom `+0.0;-0.0;0.0`.
+
+### KPI cards (Card (new))
+For each card: put the main measure in **Data** and the small text measure in **Reference labels**.
+Then in Format: **Title on** (this is the top label), **Label (category) off**, Callout value font color as below,
+Reference labels → **Title off**, Value font color `#A6A6A6`, size 10. Layout of reference labels: below the value.
+
+| Card title | Data (value) | Value color | Reference label | Shows |
+|---|---|---|---|---|
+| Maps analysed | `Maps Analysed` | `#F2F2F2` | `Map Pool Text` | 2,859 · 13 map pool |
+| Most attack-sided | `Top Attack Map Win %` | `#E07B39` | `Top Attack Map` | 51.3% · Bind |
+| Most defense-sided | `Low Attack Map Win %` | `#5B78E5` | `Most Defense Maps` | 49.3% · Ascent, Haven, Sunset |
+| Spread, best to worst | `Spread Pts` | `#F2F2F2` | `Balance Text` | 2.0 pts · very balanced pool |
+
+### Header, pills, tabs
+- **Title:** text box, `Map balance: attack vs defense`, Segoe UI Semibold 20, `#F2F2F2`. Format → Effects: Background off, Visual border off.
+- **Subtitle:** text box, `VCT 2025–2026 · 2,859 pro maps · regulation rounds only`, Segoe UI 11, `#A6A6A6`, background and border off.
+- **Season pills:** Slicer with `maps[season]` → Slicer settings → Style **Tile**, Selection → **Show "Select all" option** on.
+  Make it wide and short (≈ 300 × 36) so the tiles sit in one row. Slicer header off.
+  Values: background `#262626`, border `#3A3A3A`, rounded. (The newer **Button slicer** visual gives true pill shapes
+  and different colors for the selected tile, if your version has it.)
+- **Tabs:** Page navigator → Format → Button → Style:
+  - State **Default**: Fill off, Text `#A6A6A6`, Border off.
+  - State **Selected**: Fill off, Text `#F2F2F2` bold, Border on, `#F2F2F2` (or a 2 px white rectangle under it to fake an underline).
+  - Under the tabs: Insert → Shapes → Line, `#3A3A3A`, full width.
+
+### Main chart: diverging bars
+1. Clustered bar chart: Y-axis `map`, X-axis `Diff vs 50%`. Sort by `Diff vs 50%` descending.
+2. Bars → Colors → fx → Field value → `Attack Bar Color`.
+3. X-axis: Range min `-0.015`, max `0.015` (±1.5 points). Gridlines off. Axis title off.
+4. Analytics pane (magnifying-glass icon) → **X-axis constant line** → value `0`, color `#6B6B6B`. This is the 50% line.
+5. **Data labels on → Value → field `Attack Win %`**. The bar length shows distance from 50%, but the label shows the real %
+   (51.3%, not +1.3%). (In older versions without this option, labels show +1.3%, which is also fine.)
+6. Title: `Points away from 50% (attack round win rate)`.
+7. **Legend:** a color legend can't be used together with fx colors, so make one with a text box:
+   type `■ Defense-sided   ■ Attack-sided`, color the first ■ `#5B78E5` and the second `#E07B39`, rest `#A6A6A6`, size 9.
+   Put it under the chart title. Background and border off.
+
+### Biggest moves table
+1. Table: `map`, `Move Text`, `Change Pts`.
+2. Filters pane → `map` → Filter type **Top N** → Show items **Top 5** → By value: `Abs Change` → Apply.
+   (Top N by the absolute change = the 5 biggest moves, up or down.)
+3. Sort by `Change Pts` ascending (drops first, then gains).
+4. Cell elements → `Change Pts` → Font color → fx → Field value → `Change Color`.
+5. Style presets **None** · Grid: horizontal lines on, `#3A3A3A` · values font `#F2F2F2` 10.
+   Rename columns in the visual: `Map`, `2025 → 2026`, `Change`.
+6. Title: `Biggest moves, 2025 → 2026`.
+
+### Insight box with an orange bar
+- Text box (background off, border off), `#BDBDBD`, 10–11 pt:
+  *Key insight: no map strays more than 1.3 points from 50%. The real change is between seasons: Corrode swung 4.2 points toward defense.*
+- Insert → Shapes → Rectangle, 4 px wide, same height, fill `#E07B39`, border off, placed just left of the text box.
+  (Text boxes can't have a one-sided border, so a thin rectangle fakes it.)
+
+### Source line
+Text box at the bottom, `#8C8C8C`, 9 pt:
+*Source: Kaggle VCT 2021–2026 (VLR.gg). 1 map without side data excluded. Overtime excluded.*
+
+### Layout (x, y, w, h)
+| Element | x | y | w | h |
+|---|---|---|---|---|
+| Title | 20 | 12 | 700 | 36 |
+| Subtitle | 20 | 46 | 700 | 24 |
+| Season slicer | 940 | 16 | 320 | 40 |
+| Page navigator | 20 | 82 | 360 | 32 |
+| Line under tabs | 20 | 118 | 1240 | 2 |
+| KPI cards | 20 / 332 / 644 / 956 | 136 | 304 | 96 |
+| Main chart | 20 | 248 | 728 | 404 |
+| Legend text box | 32 | 280 | 300 | 22 |
+| Biggest moves table | 764 | 248 | 496 | 200 |
+| Orange bar | 764 | 464 | 4 | 80 |
+| Insight text box | 776 | 464 | 484 | 80 |
+| Source line | 20 | 672 | 1240 | 28 |
+
+---
+
+## 16. Docker (running the database in a container)
+
+### What Docker is
+Docker runs a program in a **container**: a small, sealed box that holds the program and everything it needs.
+A container starts from an **image** (a frozen recipe). Here the image is `postgres:16`, the official PostgreSQL 16 package.
+You don't install Postgres on Windows; Docker downloads the image and runs it in its own box.
+
+### Why we use it
+- **Reproducible:** anyone with Docker can recreate your exact database with `docker compose up`. "Works on my machine" stops being a problem.
+- **Clean:** the database lives in a container you can wipe and rebuild in seconds (`docker compose down -v`).
+- **Later phases need it anyway:** dbt, CI (GitHub Actions) and cloud tools all assume you can start a database from a file.
+
+### Why not the alternatives
+| Option | Why not (for this project) |
+|---|---|
+| Keep the Windows Postgres install | Works, but nobody else can reproduce your setup from the repo. |
+| Virtual machine | Much heavier and slower than a container. |
+| A cloud database now | Costs money, needs accounts, and is not needed for 60k rows. |
+| Docker for everything (Python too) | More than needed today. We containerize only the database. |
+
+(Your Windows Postgres can stay installed. We use a different port, so they don't clash.)
+
+### The files
+| File | Job |
+|---|---|
+| `docker-compose.yml` | Describes the database container: image, password, port, storage, folders it can see. |
+| `.env.example` → `.env` | Settings (user, password, db name, port). `.env` is git-ignored so your password never reaches GitHub. |
+| `sql/2_load_data_docker.sql` | Same as file 2, but with paths as the container sees them (`/data/...`). |
+| `scripts/run_pipeline.ps1` | Starts the container, waits until it's ready, then runs files 1, 2 (docker), 3, 4 and 6 in order. |
+
+### The key ideas in `docker-compose.yml`
+- **`ports: "5433:5432"`**: `host:container`. Postgres listens on 5432 inside the container; we expose it on 5433 on your laptop.
+  Your Windows Postgres already uses 5432, so two programs can't share it.
+- **`volumes`** (three kinds):
+  - `pgdata:/var/lib/postgresql/data`: a **named volume**. Postgres stores its files here, so data **survives** `docker compose down`.
+    Only `docker compose down -v` deletes it.
+  - `./data:/data:ro` and `./sql:/sql:ro`: **bind mounts**: your project folders, shown inside the container. `:ro` = read-only.
+- **`healthcheck`**: runs `pg_isready` every few seconds. "Healthy" means Postgres is ready, so scripts don't start too early.
+- **`${POSTGRES_USER}` etc.** are filled from the `.env` file.
+
+### Why a second load file (`2_load_data_docker.sql`)?
+`\copy` reads files from the machine where **psql runs**. With `docker compose exec ... psql`, psql runs *inside the container*,
+where your D: drive doesn't exist, but `/data` does (the bind mount). So only the paths change: `D:/Data_Project/Valorant/data/...` → `/data/...`.
+
+### Commands (PowerShell, from the project folder)
+| Command | What it does |
+|---|---|
+| `Copy-Item .env.example .env` | create your settings file (then edit the password) |
+| `docker compose up -d` | start the container in the background (`-d` = detached) |
+| `docker compose ps` | is it running / healthy? |
+| `docker compose logs db` | read the database's log (first place to look for errors) |
+| `docker compose exec db psql -U postgres -d valorant` | open a psql prompt inside the container |
+| `docker compose exec -T db psql -U postgres -d valorant -f /sql/3_check_data.sql` | run one SQL file (`-T` = no interactive terminal) |
+| `.\scripts\run_pipeline.ps1` | the whole pipeline in one go |
+| `docker compose down` | stop and remove the container (data kept in the volume) |
+| `docker compose down -v` | same, **and delete the data** (a full reset) |
+
+### Connecting your tools
+pgAdmin / Power BI: server `localhost`, **port 5433**, database `valorant`, user `postgres`, the password from `.env`.
+(In Power BI, enter the server as `localhost:5433`.) Power BI keeps working with its imported data, and you only need this to refresh it.
+
+### Check it worked
+Row counts after the pipeline: raw 2,865 / 119,421 / 5,704 and clean 2,860 / 28,600 / 28,520 / 2,724 (map_first_kills).
+Same numbers as the local run = the Docker pipeline is correct.
+
+### Explain it back (say these out loud without notes)
+1. What's the difference between an image and a container?
+2. Why does data survive `docker compose down` but not `down -v`?
+3. Why do we use port 5433 instead of 5432?
+4. Why did the load file need different paths?
+5. What does the healthcheck do, and why does the script wait for it?
